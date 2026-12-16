@@ -9,3 +9,5 @@ Use **Prepare handoff** for build status, one known issue, relevant path referen
 Before publication CI checks real recovery/native execution on distinct synthetic programs, MIPS C recovery, actual Windows application actions, one reproduced build failure, and the two-way message/file handoff, ZIP contents, and review-only patch download. Source: https://github.com/Unborne-Fetus/Port-Tool/tree/main
 
 Reviewed N64 audio microcode can now be statically recovered alongside CPU code. A separate mapper-0 adapter can build verified game-chip ZIPs with a trusted, local compiler and runtime; it does not recreate the PlayChoice cabinet BIOS. No original game data is bundled.
+
+The workbench now lists the sixteen retro expansion platforms and distinguishes format identification, experimental source proofs, and playable builds. This update adds limited static Master System/Game Gear builds verified on authored homebrew, GB/GBC startup recovery, a narrow interactive SNES browser bootstrap, Sony executable/disc analysis and a PS1 leaf proof, plus reviewed Neo Geo program mapping. No commercial title compatibility or original ROM redistribution is implied.

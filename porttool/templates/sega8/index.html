@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Port Tool Sega 8-bit player</title>
+<style>
+html{color-scheme:dark}body{min-height:96vh;margin:0;display:grid;place-content:center;gap:12px;text-align:center;font:16px system-ui}canvas{width:min(94vw,768px);max-height:78vh;object-fit:contain;image-rendering:pixelated}button{justify-self:center;padding:.4em 1em;font:inherit}p{margin:0}
+</style>
+<canvas aria-label="Game"></canvas><button disabled>Play</button>
+<p id="state" role="status">Loading local build…</p><p>Arrow keys · Z/X · Enter</p>
+<script type="module" src="./player.js"></script>

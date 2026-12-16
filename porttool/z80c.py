@@ -9,19 +9,21 @@ from .z80 import inspect_z80
 
 _ABI_TYPES = """/* Offline Z80 startup subset. No opcode dispatch or CPU interpreter. */
 #include <stdint.h>
+typedef uint8_t (*PortToolZ80Read)(void *, uint16_t);
+typedef void (*PortToolZ80Write)(void *, uint16_t, uint8_t);
 typedef struct {
     uint16_t pc, sp, ix, iy, wz;
     uint8_t a, f, b, c, d, e, h, l, interrupt_mode, iff;
     uint8_t a_alt, f_alt, b_alt, c_alt, d_alt, e_alt, h_alt, l_alt;
     uint8_t ei_delay, halted, q_mask, r;
     uint64_t cycles;
+    PortToolZ80Read read_port;
+    PortToolZ80Write write_port;
 } PortToolZ80;
 /* Hosts call this for idle HALT fetches they schedule outside the C core. */
 static inline void porttool_z80_m1(PortToolZ80 *s, unsigned fetches) {
     s->r=(uint8_t)((s->r&0x80)|((s->r+fetches)&0x7f));
 }
-typedef uint8_t (*PortToolZ80Read)(void *, uint16_t);
-typedef void (*PortToolZ80Write)(void *, uint16_t, uint8_t);
 enum { PORTTOOL_Z80_UNSUPPORTED = 1, PORTTOOL_Z80_BUDGET = 2,
        PORTTOOL_Z80_HALT_NEEDS_INTERRUPT = 3 };
 """
@@ -194,6 +196,14 @@ def _body(pc, data):
     def target():
         return data[1] | (data[2] << 8)
 
+    if op == 0xDB:  # IN A,(n): high port byte is the pre-read accumulator.
+        return commit(f"if(!s->read_port) return PORTTOOL_Z80_UNSUPPORTED; "
+                      f"{{uint16_t port=(s->a<<8)|0x{data[1]:02x}; "
+                      f"s->a=s->read_port(bus,port); s->wz=(uint16_t)(port+1);}}",11)
+    if op == 0xD3:  # OUT (n),A: full port address and unchanged flags.
+        return commit(f"if(!s->write_port) return PORTTOOL_Z80_UNSUPPORTED; "
+                      f"s->write_port(bus,(s->a<<8)|0x{data[1]:02x},s->a); "
+                      f"s->wz=(s->a<<8)|0x{(data[1]+1)&0xff:02x};",11)
     if op == 0x00:
         return commit("", 4)
     if op == 0x76:

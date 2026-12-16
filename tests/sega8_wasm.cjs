@@ -1,0 +1,21 @@
+const {readFileSync} = require('node:fs');
+const assert = require('node:assert/strict');
+(async()=>{
+  const {exports:e}=(await WebAssembly.instantiate(readFileSync(process.argv[2]),{})).instance;
+  const gg=process.argv[3]==='gg',w=gg?160:256,h=gg?144:192;
+  assert.equal(e.sega8_width(),w);assert.equal(e.sega8_height(),h);assert.equal(e.sega8_init(),0);
+  const frame=keys=>assert.equal(e.sega8_frame(keys),0);
+  const color=(x,y=96)=>Array.from(new Uint8Array(e.memory.buffer,e.sega8_pixels()+((y-(gg?24:0))*w+x-(gg?48:0))*4,3));
+  frame(0);frame(0);
+  assert.deepEqual(color(80),[255,0,0]);
+  assert.deepEqual(color(160),[0,255,0]);
+  for(let i=0;i<8;i++)frame(8);
+  assert.deepEqual(color(112),[255,0,0]);
+  assert.deepEqual(color(80),[0,0,0]);
+  const pcm=new Float32Array(e.memory.buffer,e.sega8_audio(),800);
+  assert.ok(pcm.some(s=>s>0)&&pcm.some(s=>s<0));
+  for(let i=0;i<16;i++)frame(8);
+  assert.deepEqual(color(160),[0,0,255]);
+  frame(0); assert.deepEqual(color(160),[0,0,255]);
+  console.log(w+'x'+h+' controller moved, visible goal reached, bipolar PCM verified');
+})().catch(e=>{console.error(e);process.exitCode=1;});

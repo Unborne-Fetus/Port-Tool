@@ -38,6 +38,11 @@ jobs:
           PORTTOOL_RSPRECOMP: ${{ github.workspace }}/toolchains/bin/RSPRecomp
           PORTTOOL_TEST_ARTIFACTS: ${{ github.workspace }}/test-results
         run: python -m unittest discover -s tests -v
+      - name: Verify both Sega 8-bit static browser builds
+        run: |
+          export PORTTOOL_SEGA8_WASM="$(dirname "$(command -v emcc)")/../bin/clang"
+          test -x "$PORTTOOL_SEGA8_WASM"
+          python -m unittest discover -s tests -p test_sega8.py -v
       - name: Verify the local-to-Site handoff and independent ZIP extraction
         run: node --test tests/site-handoff.test.mjs
       - run: node --test tests/site-exchange.test.mjs

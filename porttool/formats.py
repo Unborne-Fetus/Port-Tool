@@ -296,6 +296,29 @@ def probe(path):
                 [Segment(s["name"],s["address"],s["offset"],s["size"],s["size"],s["name"]=="text") for s in n["segments"]],
                 metadata={"bss_size":n["bss"],"asset_tail":n["asset_tail"]},
                 warnings=["Static recovery needs the matching symbol-bearing ELF; NRO detection alone does not establish recoverability or gameplay."])
+        from .retro import probe_cartridge, probe_optical
+        from .sony_retro import probe_sony_executable
+        sony_hint = h.startswith((b"PS-X EXE", b"~PSP", b"\x00PBP"))
+        if h.startswith(b"\x7fELF") and len(h) >= 52 and h[4:7] == b"\x01\x01\x01":
+            sony_hint = h[18:20] == b"\x08\x00" and (
+                h[16:18] == b"\xa0\xff" or h[38] in (0x92, 0xa2)
+                or (r.path.suffix.lower() in (".prx", ".pbp") and h[39] & 0xf0 == 0x20))
+        if sony_hint:
+            if r.size > 64 * 1024 * 1024 and not h.startswith(b"~PSP"):
+                raise FormatError("Sony executable exceeds the bounded 64 MiB inspection limit")
+            sony = probe_sony_executable(h if h.startswith(b"~PSP") else r.read(0, r.size), r.path.suffix)
+            if sony:
+                fmt, arch, platform = sony["format"], sony.get("architecture", "mips-allegrex"), sony["platform"]
+                entry = sony.get("entry") if sony["valid"] else None
+                segments = []
+                if sony["valid"] and fmt == "ps-x-exe":
+                    segments = [Segment("PS-X EXE text", sony["load_address"], 2048, sony["load_size"],
+                                        sony["load_size"], True, "bounded load mapping")]
+                elif sony["valid"] and fmt == "elf32":
+                    segments = _elf(r).segments
+                return Image(f"{platform}-elf" if fmt == "elf32" else fmt, arch, platform, "little",
+                             entry, segments, metadata=sony,
+                             warnings=[sony.get("reason", "Executable identity and load mapping do not prove playable support.")])
         if h.startswith(b"\x7fELF"): return _elf(r)
         if h.startswith(b"MZ"): return _pe(r)
         if len(h)>=0xc0:
@@ -309,6 +332,7 @@ def probe(path):
                 [Segment("boot-load candidate",entry,0x1000,min(r.size-0x1000,0x100000),min(r.size-0x1000,0x100000),True,"unverified boot mapping")],
                 metadata={"byte_order":order,"title":h[0x20:0x34].decode("ascii","replace").strip(),"cartridge_id":h[0x3b:0x3f].decode("ascii","replace")},
                 warnings=["The ROM header does not prove code/function boundaries or the complete boot memory map. Overlays and compressed code need recovery."])
+        # Archive and well-known formats take priority over optional cartridge signatures.
         if len(h)>=0x200:
             console=h[0x100:0x110].rstrip(b" \0").upper()
             if console==b"SEGA" or console.startswith((b"SEGA GENESIS",b"SEGA MEGA DRIVE",b"SEGA MEGADRIVE",b"SEGA SSF")):
@@ -325,6 +349,9 @@ def probe(path):
                 if len(members)>200000: raise FormatError("Archive contains too many members")
                 assets=[{"path":m.filename,"size":m.file_size,"compressed_size":m.compress_size} for m in members[:20000] if not m.is_dir()]
             return Image("zip","unknown","archive","unknown",assets=assets,warnings=["Choose an executable or disc image inside this archive; archive contents are not executed."])
+        retro = probe_cartridge(r, h) or probe_optical(r, h)
+        if retro is not None:
+            return retro
         if len(h)>=0x100:
             try: return _dol(r)
             except FormatError: pass

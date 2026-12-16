@@ -13,7 +13,9 @@ from .z80 import inspect_z80
 from .z80c import emit_z80
 from .z80board import emit_z80_board
 from .snes import normalize_proven_mirrors
+from .neogeo import inspect_fixed_program
 from .genesis import recover_genesis
+from .sega8 import build_sega8
 from .switch_arm64 import recover as recover_switch, build as build_switch
 
 
@@ -45,6 +47,9 @@ def main(argv=None):
     p=commands.add_parser("reviews");p.add_argument("project_id")
     p=commands.add_parser("extract");p.add_argument("archive",type=Path);p.add_argument("member");p.add_argument("output",type=Path)
     p=commands.add_parser("recover-genesis");p.add_argument("input",type=Path);p.add_argument("output",type=Path);p.add_argument("--compiler",type=Path,required=True);p.add_argument("--profile",type=Path,required=True);p.add_argument("--sha256",required=True)
+    p=commands.add_parser("inspect-neogeo-program");p.add_argument("archive",type=Path);p.add_argument("recipe",type=Path)
+    p=commands.add_parser("build-sega8");p.add_argument("input",type=Path);p.add_argument("output",type=Path);p.add_argument("--sha256",required=True);p.add_argument("--compiler",required=True);p.add_argument("--target",choices=["native","web"],default="web")
+    p.add_argument("--entry",action="append",type=lambda v:int(v,0));p.add_argument("--halt-resume",action="append",type=lambda v:int(v,0));p.add_argument("--sdl-include",type=Path);p.add_argument("--sdl-library",type=Path);p.add_argument("--sdl-runtime",type=Path)
     p=commands.add_parser("normalize-snes-mirrors");p.add_argument("input",type=Path);p.add_argument("output",type=Path)
     p=commands.add_parser("assemble-z80");p.add_argument("archive",type=Path);p.add_argument("layout",type=Path);p.add_argument("output",type=Path)
     p=commands.add_parser("inspect-z80");p.add_argument("directory",type=Path);p.add_argument("cpu");p.add_argument("--entry",type=lambda value:int(value,0),action="append",required=True);p.add_argument("--index-halves",action="store_true");p.add_argument("--word-table",type=_word_table,action="append");p.add_argument("--halt-resume",type=lambda value:int(value,0),action="append")
@@ -53,12 +58,16 @@ def main(argv=None):
     p=commands.add_parser("inspect-switch");p.add_argument("input",type=Path);p.add_argument("--symbols",type=Path,required=True);p.add_argument("--entry",action="append",default=[])
     p=commands.add_parser("recompile-switch");p.add_argument("input",type=Path);p.add_argument("--symbols",type=Path,required=True);p.add_argument("--output",type=Path,required=True);p.add_argument("--entry",action="append",default=[])
     p=commands.add_parser("build-switch");p.add_argument("directory",type=Path);p.add_argument("--target",choices=["windows","headless","web"],default="windows");p.add_argument("--compiler")
+    for name in ("recover-gb-startup", "recover-ps1-leaf", "build-snes-bootstrap"):
+        p=commands.add_parser(name);p.add_argument("input",type=Path);p.add_argument("output",type=Path)
     p=commands.add_parser("serve");p.add_argument("--port",type=int,default=0);p.add_argument("--no-open",action="store_true")
     args=parser.parse_args(argv);log=lambda line:print(line,file=sys.stderr,flush=True)
     try:
         if args.command=="capabilities":result=capabilities()
         elif args.command=="extract":result={"output":str(extract_member(args.archive,args.member,args.output))}
         elif args.command=="recover-genesis":result=recover_genesis(args.input,args.sha256,args.compiler,args.profile,args.output,log)
+        elif args.command=="inspect-neogeo-program":result=inspect_fixed_program(args.archive,args.recipe)
+        elif args.command=="build-sega8":result=build_sega8(args.input,args.sha256,args.output,args.target,args.compiler,entries=args.entry or [0],halt_resumes=args.halt_resume or [],sdl_include=args.sdl_include,sdl_library=args.sdl_library,sdl_runtime=args.sdl_runtime,log=log)
         elif args.command=="normalize-snes-mirrors":result=normalize_proven_mirrors(args.input,args.output)
         elif args.command=="assemble-z80":result=assemble_z80(args.archive,args.layout,args.output)
         elif args.command=="inspect-z80":result=inspect_z80(args.directory,args.cpu,args.entry,index_halves=args.index_halves,word_tables=args.word_table,halt_resumes=args.halt_resume)
@@ -67,6 +76,26 @@ def main(argv=None):
         elif args.command=="inspect-switch":result=recover_switch(args.input,args.symbols,entries=args.entry)
         elif args.command=="recompile-switch":result=recover_switch(args.input,args.symbols,args.output,entries=args.entry)
         elif args.command=="build-switch":result=build_switch(args.directory,args.target,args.compiler)
+        elif args.command=="recover-gb-startup":
+            from .sm83static import emit_startup
+            with args.input.open("rb") as f:
+                source,result=emit_startup(f.read(32769))
+            with args.output.open("x",encoding="utf-8",newline="\n") as f:
+                f.write(source)
+        elif args.command=="recover-ps1-leaf":
+            from .sony_retro import recover_ps1_leaf_c
+            from hashlib import sha256
+            with args.input.open("rb") as f:
+                data=f.read(8 * 1024 * 1024 + 1)
+            if len(data)>8 * 1024 * 1024:
+                raise ValueError("PS1 leaf proof accepts images up to 8 MiB")
+            source=recover_ps1_leaf_c(data)
+            with args.output.open("x",encoding="utf-8",newline="\n") as f:
+                f.write(source)
+            result={"source_sha256":sha256(data).hexdigest(),"scope":"bounded PS1 arithmetic leaf","gameplay_verified":False}
+        elif args.command=="build-snes-bootstrap":
+            from .snes_static import build_snes_static
+            result=build_snes_static(args.input,args.output)
         else:
             workspace=Workspace(args.workspace)
             if args.command in (None,"serve"):

@@ -44,6 +44,35 @@ port. Unsupported recovery stops explicitly; this tool supplies no CPU
 interpreter or dynamic CPU fallback. PE host architecture does not establish the
 architecture of a retro game embedded inside that executable.
 
+## Retro expansion
+
+The local home screen and `porttool capabilities` list the sixteen expansion
+platforms, with separate identification, analysis, and experimental proof
+stages. No platform-level row promises playable retail games. Only a
+title-specific test receipt can establish actual gameplay for a given build.
+
+- `porttool build-sega8`: strict static Master System and Game Gear builds for
+  reviewed unbanked cartridges. Authored demo ROMs verified input, video, and audio.
+  See the [Sega 8-bit build notes](porttool/templates/sega8/README.md).
+- `porttool recover-gb-startup input.gb startup.c`: reviewed fixed-cartridge
+  SM83 subset. Supply a host for memory and peripherals.
+- `porttool build-snes-bootstrap input.sfc new-output-directory`: one-bank
+  LoROM bootstrap producing a browser CGRAM/backdrop and A-button proof.
+- `porttool recover-ps1-leaf input.exe leaf.c`: audited, bounded PS1 arithmetic
+  leaf only, with explicit return and delay-slot validation.
+- `porttool inspect-neogeo-program input.zip mapping.json`: exact-hash ZIP
+  program mapping. No title-based auto-detection, BIOS, or complete runtime.
+- PC Engine has a separate headless static HuCard proof using an audited
+  [external SDK](https://github.com/rages4calm/pcenginerecomp/tree/a223161edb5f90c8441f024d1a3dd130e6811592).
+  It is not yet a built-in Port Tool backend.
+
+Game Boy/Color and the standard Sega 8-bit/32X headers are identified by
+content. Sega CD, Saturn and Dreamcast checks recognize an initial data-track
+boot header, not every multi-track layout. For PlayStation discs the tool
+reads a bounded ISO9660 boot layout (cooked or raw data sectors), not file
+extensions. Compressed, encrypted, malformed, or unsupported images still
+require an explicit validated loader. Input data stays local.
+
 ## One end-to-end, two-way exchange
 
 1. Analyze and build locally. Failed actions and compiled artifact hashes appear

@@ -67,4 +67,10 @@ $('importReview').onclick=()=>$('reviewPacketFile').click();
 $('reviewPacketFile').onchange=async()=>{const f=$('reviewPacketFile').files[0];if(!f||!current)return;try{if(f.size>5*1024*1024)throw Error('Return packet exceeds 5 MiB.');await json('/api/projects/'+current+'/review',{method:'POST',body:JSON.parse(await f.text())});await refreshReviews();showTab('reviews');message('Reply imported into the review inbox. No patches were applied or executed.');}catch(e){message(e.message,true);}finally{$('reviewPacketFile').value='';}};
 $('reviewList').onclick=async e=>{const b=e.target.closest('[data-review]');if(!b)return;try{const response=await api('/api/projects/'+current+'/reviews/'+b.dataset.review+'/files/'+b.dataset.file);download(await response.blob(),b.dataset.name,'text/plain');}catch(e){message(e.message,true);}};
 $('exchangeFiles').onchange=()=>{$('selectedFileSummary').textContent=[...$('exchangeFiles').files].map(f=>f.name+' ('+bytes(f.size)+')').join(', ')||'No file contents selected.';};
-try{info=await json('/api/info');$('modeBadge').textContent=info.mode==='local'?'Local tool':'Companion';$('footerMode').textContent=info.mode==='local'?'Running on your computer':'ChatGPT companion';$('version').textContent='v'+info.capabilities.version;await loadProjects();if(projects.length)await selectProject(projects[0].id);}catch(e){message(e.message,true);$('modeBadge').textContent='Unavailable';}
+
+function renderRetroPlatforms(rows){
+  if(!Array.isArray(rows)||!rows.length)return;
+  $('retroPlatforms').hidden=false;
+  $('retroRows').innerHTML=rows.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.stage)}</td><td>${esc(r.evidence)}</td></tr>`).join('');
+}
+try{info=await json('/api/info');renderRetroPlatforms(info.capabilities.retro_platforms);$('modeBadge').textContent=info.mode==='local'?'Local tool':'Companion';$('footerMode').textContent=info.mode==='local'?'Running on your computer':'ChatGPT companion';$('version').textContent='v'+info.capabilities.version;await loadProjects();if(projects.length)await selectProject(projects[0].id);}catch(e){message(e.message,true);$('modeBadge').textContent='Unavailable';}
