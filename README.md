@@ -198,7 +198,8 @@ ordinary nested source folders. It never alters the template.
 
 ### Recheck previously built files
 
-Run `python -m porttool verify-build PROJECT_ID` to check the latest local build
+In the local app, open **Build** and choose **Verify build files** on a build.
+From the command line, run `python -m porttool verify-build PROJECT_ID` to check the latest local build
 against its recorded artifact sizes and SHA-256 digests. Pass `--build-id ID`
 to check an older build. The check catches missing or changed output after a
 move or interrupted session, does not run any executable, and does not mark

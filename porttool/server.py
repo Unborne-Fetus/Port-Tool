@@ -10,7 +10,7 @@ import uuid
 import webbrowser
 from urllib.parse import urlparse, parse_qs
 from .analysis import capabilities
-from .operations import perform, resource_root, run_task
+from .operations import perform, resource_root, run_task, verify_build
 from .handoff import packet, template
 from .projects import write_json
 from datetime import datetime, timezone
@@ -30,7 +30,13 @@ def make_server(workspace, port=0):
                     output.write(line+"\n");output.flush()
                     with lock:job["log"]=(job["log"]+[line])[-300:]
                 try:
-                    result=run_task(project,task,log) if task else perform(project,action,options,log)
+                    if task is not None:
+                        result=run_task(project,task,log)
+                    elif action=="verify-build":
+                        result=verify_build(project,(options or {}).get("build_id"))
+                        log(f'Build files checked: {result["artifact_count"]}. Gameplay was not checked.')
+                    else:
+                        result=perform(project,action,options,log)
                     with lock:job.update(state="succeeded",result=result)
                 except Exception as error:
                     log(str(error))

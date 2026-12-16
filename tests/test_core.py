@@ -12,7 +12,7 @@ import unittest
 import urllib.request
 import urllib.error
 import zipfile
-from porttool.formats import probe, FormatError, canonical_n64, extract_member
+from porttool.formats import probe, FormatError, canonical_n64, extract_member, sha256
 from porttool.analysis import analyze
 from porttool.projects import Workspace
 from porttool.operations import perform, run_task
@@ -137,6 +137,46 @@ class CoreTests(unittest.TestCase):
             values=json.load(req(f"/api/projects/{pid}/handoff-template"))
             out=json.load(req(f"/api/projects/{pid}/handoff-bundle",values));self.assertEqual(out["schema"],"porttool.handoff/1")
             self.assertEqual(len(json.load(req("/api/projects"))["projects"]),1)
+        finally:server.shutdown();server.server_close()
+
+    def test_loopback_verifies_specific_build_without_changing_history(self):
+        work=Workspace(self.root/"work")
+        project=work.create(self.file("source.dol",dol()))
+        build_id="native-0123456789"
+        file=project.root/"builds"/build_id/"output"/"fixture.txt"
+        file.parent.mkdir(parents=True);file.write_text("original")
+        report=project.report()
+        report["builds"].append({"id":build_id,"target":"native","state":"compiled",
+            "artifacts":[{"path":file.relative_to(project.root).as_posix(),
+                          "size":file.stat().st_size,"sha256":sha256(file)}]})
+        project.save(report)
+        server=make_server(work)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        base=f"http://127.0.0.1:{server.server_port}"
+        def req(path,body=None):
+            data=None if body is None else json.dumps(body).encode()
+            request=urllib.request.Request(base+path,data=data,headers={
+                "X-Port-Tool-Token":server.session_token,"Content-Type":"application/json"})
+            with urllib.request.urlopen(request,timeout=10) as response:
+                return json.load(response)
+        def check():
+            job=req(f"/api/projects/{project.root.name}/action",
+                    {"kind":"verify-build","parameters":{"build_id":build_id}})
+            for _ in range(50):
+                got=next(x for x in req("/api/jobs")["jobs"] if x["id"]==job["id"])
+                if got["state"]!="running":return got
+                time.sleep(0.02)
+            self.fail("Local artifact verification did not finish")
+        try:
+            verified=check()
+            self.assertEqual(verified["result"]["state"],"artifacts_verified")
+            self.assertFalse(verified["result"]["gameplay_verified"])
+            self.assertEqual(project.report(),report)
+            file.write_text("replaced")
+            failed=check()
+            self.assertEqual(failed["state"],"failed")
+            self.assertIn("changed since compilation",failed["error"])
+            self.assertEqual(project.report(),report)
         finally:server.shutdown();server.server_close()
 
 
