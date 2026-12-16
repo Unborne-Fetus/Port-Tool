@@ -39,9 +39,10 @@ def find_tool(name, settings):
     raise ValueError(f"{name} is not installed. Use the bundled Windows package or configure its executable under Tools.")
 
 
-def run(args, cwd, log):
+def run(args, cwd, log, env_overrides=None):
     log("Command: "+json.dumps([str(a) for a in args]))
     with subprocess.Popen([str(a) for a in args],cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",shell=False,
+                          env=(os.environ | env_overrides) if env_overrides else None,
                           creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0) as process:
         for line in process.stdout: log(line.rstrip())
         if process.wait(): raise RuntimeError(f"Command failed with exit code {process.returncode}. See the action log.")
@@ -88,11 +89,15 @@ def _audit(directory):
 def recover(project, options, log):
     source,settings=verify_source(project);report=project.report();image=report["image"]
     run_id=uuid.uuid4().hex[:12];stage=project.root/"recovery"/run_id;stage.mkdir(parents=True)
-    fmt=image["format"]; lowered=[]; exclusions={}
+    fmt=image["format"]; lowered=[]; exclusions={}; powerpc_chunk=None
     if fmt in ("dol","gamecube-disc"):
+        powerpc_chunk=settings.get("runtime",{}).get("powerpc_chunk_instructions",4096)
+        if type(powerpc_chunk) is not int or not 128 <= powerpc_chunk <= 4096:
+            raise ValueError("runtime.powerpc_chunk_instructions must be an integer from 128 to 4096")
         tool=find_tool("dolrecomp",settings);input_file=_dol_input(source,report,stage)
         cpu="broadway" if settings.get("platform")=="wii" else "gekko"
-        run([tool,"--gamecube","--cpu",cpu,"--game-id",image["metadata"].get("disc_id","PORT00"),"-j2",str(input_file),str(stage/"output")],stage,log)
+        run([tool,"--gamecube","--cpu",cpu,"--game-id",image["metadata"].get("disc_id","PORT00"),"-j2",str(input_file),str(stage/"output")],stage,log,
+            {"DOLRECOMP_C_CHUNK_INSTRUCTIONS":str(powerpc_chunk)})
         generated=stage/"output"/"generated"
         if not generated.exists(): generated=stage/"output"
         runtime=resource_root()/"toolchains/runtime/dolrecomp"
@@ -136,6 +141,8 @@ def recover(project, options, log):
     files=[{"path":p.relative_to(project.root).as_posix(),"size":p.stat().st_size,"sha256":sha256(p)} for p in generated.rglob("*") if p.is_file()]
     write_json(stage/"files.json",files)
     report["recovery"]={"backend":backend,"directory":generated.relative_to(project.root).as_posix(),"run_id":run_id,"c_files":audit["c_files"],"fallback_sites":audit["fallback_sites"],"manifest":(stage/"files.json").relative_to(project.root).as_posix(),"artifact_count":len(files),"playable":False}
+    if powerpc_chunk is not None:
+        report["recovery"]["powerpc_chunk_instructions"]=powerpc_chunk
     if lowered:
         report["recovery"]["static_sites_lowered"]=len(lowered)
         report["recovery"]["static_lowering_manifest"]=str((stage/"static-lowering.json").relative_to(project.root))

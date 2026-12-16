@@ -225,3 +225,9 @@ addresses are not executed. The caller supplies data-bus read/write callbacks;
 the emitted code does not emulate board hardware or schedule interrupts.
 Its assembly receipt and diagnostics do not establish game compatibility.
 The C output can contain literals derived from the selected input; keep it local.
+
+If compiling a large GameCube runtime hits compiler memory limits, set
+`runtime.powerpc_chunk_instructions` to a smaller partition size (128–4096;
+default 4096). Recover again to regenerate the chunks and matching dispatch
+header together. This changes compilation units, not the selected CPU or
+floating-point semantics. Check runtime behavior and performance again.

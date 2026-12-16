@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -26,6 +27,31 @@ class RecoveryTests(unittest.TestCase):
             recovered=perform(p,"recover");self.assertGreaterEqual(recovered["fallback_sites"],1)
             self.assertTrue(any(b["id"]=="cpu-lowering" and b["status"]=="open" for b in p.report()["blockers"]))
             audit=perform(p,"audit");self.assertEqual(p.report()["recovery"]["fallback_sites"],audit["fallback_sites"])
+
+    @unittest.skipUnless(DOL, "Real DolRecomp is required")
+    def test_smaller_powerpc_chunks_preserve_instruction_addresses(self):
+        import re
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp); source=root/"input.dol"
+            header=bytearray(dol()[:0x100])
+            text=struct.pack(">I",0x3860002a)+struct.pack(">I",0x60000000)*259+struct.pack(">I",0x4e800020)
+            struct.pack_into(">I",header,0x90,len(text))
+            source.write_bytes(header+text)
+            p=Workspace(root/"work").create(source)
+            results=[]
+            for size in (4096,128):
+                p.configure({"tools":{"dolrecomp":DOL},"runtime":{"powerpc_chunk_instructions":size}})
+                out=perform(p,"recover")
+                self.assertEqual(size,out["powerpc_chunk_instructions"])
+                chunks=list((p.root/out["directory"]/"chunks").glob("*.c"))
+                labels={address for f in chunks for address in re.findall(r"(?m)^label_([0-9A-Fa-f]+):",f.read_text())}
+                self.assertEqual(261,len(labels))
+                results.append((len(chunks),labels))
+            self.assertEqual(results[0][1],results[1][1])
+            self.assertGreater(results[1][0],results[0][0])
+            p.configure({"runtime":{"powerpc_chunk_instructions":True}})
+            with self.assertRaisesRegex(ValueError, "128 to 4096"):
+                perform(p,"recover")
 
     @unittest.skipUnless(shutil.which("cmake"),"CMake and a native C compiler are required")
     def test_attached_runtime_builds_and_missing_artifacts_are_not_success(self):
