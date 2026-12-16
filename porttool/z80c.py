@@ -59,11 +59,41 @@ static inline uint16_t porttool_z80_pop(PortToolZ80 *s, void *bus, PortToolZ80Re
     uint8_t lo=read8(bus,s->sp++);
     return (read8(bus,s->sp++) << 8) | lo;
 }
+static inline void porttool_z80_logic(PortToolZ80 *s, uint8_t n, unsigned mode) {
+    if (mode==0) s->a &= n;
+    else if (mode==1) s->a ^= n;
+    else s->a |= n;
+    s->f = porttool_z80_szp(s->a) | (mode==0 ? 0x10 : 0);
+}
+static inline void porttool_z80_rotate_a(PortToolZ80 *s, unsigned type) {
+    unsigned add;
+    unsigned carry = type & 1 ? s->a & 1 : s->a >> 7;
+    unsigned into = type >= 2 ? s->f & 1 : carry;
+    add = type & 1 ? (s->a >> 1) | (into << 7) : (s->a << 1) | into;
+    s->a=(uint8_t)add;
+    s->f=(s->f & 0xc4) | (s->a & 0x28) | carry;
+}
+static inline void porttool_z80_hl_alu(PortToolZ80 *s, uint16_t n, unsigned mode) {
+    unsigned old=(s->h << 8) | s->l, carry=mode != 0 && (s->f & 1);
+    unsigned total=mode==2 ? old - n - carry : old + n + carry;
+    uint16_t v=(uint16_t)total;
+    unsigned flags=((v >> 8) & 0x28) | (((old ^ n ^ v) & 0x1000) ? 0x10 : 0);
+    if (mode==0) flags |= s->f & 0xc4;
+    else {
+        flags |= ((v >> 8) & 0x80) | (v==0 ? 0x40 : 0);
+        if (mode==1 && (~(old ^ n) & (old ^ v) & 0x8000)) flags |= 4;
+        if (mode==2 && ((old ^ n) & (old ^ v) & 0x8000)) flags |= 4;
+    }
+    if (mode==2) flags |= 2 | (old < n + carry ? 1 : 0);
+    else if (total > 65535) flags |= 1;
+    s->h=(uint8_t)(v >> 8); s->l=(uint8_t)v; s->f=(uint8_t)flags;
+}
 int porttool_z80_run(PortToolZ80 *s, unsigned budget, void *bus,
                      PortToolZ80Read read8, PortToolZ80Write write8) {
     (void)read8; (void)write8; (void)bus; (void)porttool_z80_szp;
     (void)porttool_z80_incdec; (void)porttool_z80_add; (void)porttool_z80_subtract;
     (void)porttool_z80_swap; (void)porttool_z80_push; (void)porttool_z80_pop;
+    (void)porttool_z80_logic; (void)porttool_z80_rotate_a; (void)porttool_z80_hl_alu;
     for (;;) {
         if (budget == 0) return PORTTOOL_Z80_BUDGET;
         --budget;
@@ -94,10 +124,14 @@ def _body(pc, data):
             return commit(f"s->sp = 0x{target():04x};", 10)
         hi, lo = {0x01:"bc", 0x11:"de", 0x21:"hl"}[op]
         return commit(f"s->{hi} = 0x{data[2]:02x}; s->{lo} = 0x{data[1]:02x};", 10)
-    if op in (0x03, 0x13, 0x23, 0x33):
-        if op == 0x33:
-            return commit("++s->sp;", 6)
-        hi, lo = {0x03:"bc", 0x13:"de", 0x23:"hl"}[op]
+    if op < 0x40 and op & 7 == 3:
+        dec=bool(op & 8)
+        pair=("bc","de","hl","sp")[op >> 4]
+        if pair == "sp":
+            return commit(f"{'--' if dec else '++'}s->sp;", 6)
+        hi,lo=pair
+        if dec:
+            return commit(f"if (s->{lo}-- == 0) --s->{hi};", 6)
         return commit(f"if (++s->{lo} == 0) ++s->{hi};", 6)
     if op in (0x0A, 0x1A, 0x7E):
         hi, lo = {0x0A:"bc", 0x1A:"de", 0x7E:"hl"}[op]
@@ -143,11 +177,24 @@ def _body(pc, data):
         return commit(f"porttool_z80_subtract(s, {arg}, {int(mode == 3)}, {int(mode == 7)});", cycles)
     if op == 0xF3:
         return commit("s->iff = 0;", 4)
-    if op in (0xAF, 0xA7, 0xB7):
-        logic = {0xAF:"s->a = 0; s->f = 0x44;",
-                 0xA7:"s->f = porttool_z80_szp(s->a) | 0x10;",
-                 0xB7:"s->f = porttool_z80_szp(s->a);"}[op]
-        return commit(logic, 4)
+    if 0xA0 <= op <= 0xB7 or op in (0xE6,0xEE,0xF6):
+        if op >= 0xC0:
+            arg,cycles=f"0x{data[1]:02x}",7
+            mode={0xE6:0,0xEE:1,0xF6:2}[op]
+        else:
+            reg=registers[op & 7]
+            arg,cycles=("read8(bus, (s->h << 8) | s->l)",7) if reg=="-" else (f"s->{reg}",4)
+            mode=(op-0xA0)>>3
+        return commit(f"porttool_z80_logic(s,{arg},{mode});",cycles)
+    if op in (0x07,0x0F,0x17,0x1F):
+        return commit(f"porttool_z80_rotate_a(s,{op >> 3});",4)
+    if op == 0x2F:
+        return commit("s->a ^= 0xff; s->f = (s->f & 0xc5) | (s->a & 0x28) | 0x12;",4)
+    if op in (0x09,0x19,0x29,0x39) or op==0xED and data[1] & 0xc7 == 0x42:
+        pair=("bc","de","hl","sp")[op >> 4 if op != 0xED else (data[1] >> 4)&3]
+        value=f"s->{pair}" if pair=="sp" else f"(s->{pair[0]}<<8) | s->{pair[1]}"
+        mode=0 if op!=0xED else 1 if data[1]&8 else 2
+        return commit(f"porttool_z80_hl_alu(s,{value},{mode});",11 if mode==0 else 15)
     if op in (0x08, 0xD9):
         regs = "af" if op == 0x08 else "bcdehl"
         return commit(" ".join(f"porttool_z80_swap(&s->{r},&s->{r}_alt);" for r in regs), 4)
