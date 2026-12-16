@@ -9,7 +9,7 @@ from .z80 import inspect_z80
 _ABI = """/* Offline Z80 startup subset. No opcode dispatch or CPU interpreter. */
 #include <stdint.h>
 typedef struct {
-    uint16_t pc, sp;
+    uint16_t pc, sp, ix, iy;
     uint8_t a, f, b, c, d, e, h, l, interrupt_mode, iff;
     uint8_t a_alt, f_alt, b_alt, c_alt, d_alt, e_alt, h_alt, l_alt;
     uint8_t ei_delay, halted;
@@ -331,6 +331,39 @@ def _body(pc, data):
         extra = 1 if op == 0x10 else 0
         return (f"if ({cond}) {{s->pc = 0x{relative:04x}; s->cycles += {12 + extra};}} "
                 f"else {{s->pc = 0x{fall:04x}; s->cycles += {7 + extra};}} break;")
+    if op in (0xDD,0xFD):
+        index="ix" if op==0xDD else "iy"
+        sub=data[1]
+        if sub in (0x21,0x22,0x2A):
+            address=data[2] | (data[3]<<8)
+            upper=(address+1)&0xffff
+            if sub==0x21:
+                return commit(f"s->{index}=0x{address:04x};",14)
+            if sub==0x22:
+                return commit(f"write8(bus,0x{address:04x},(uint8_t)s->{index}); "
+                              f"write8(bus,0x{upper:04x},(uint8_t)(s->{index}>>8));",20)
+            return commit(f"{{uint8_t lo=read8(bus,0x{address:04x}); "
+                          f"s->{index}=(read8(bus,0x{upper:04x})<<8)|lo;}}",20)
+        if sub in (0x23,0x2B):
+            return commit(f"{'++' if sub==0x23 else '--'}s->{index};",10)
+        if sub==0xE1:
+            return commit(f"s->{index}=porttool_z80_pop(s,bus,read8);",14)
+        if sub==0xE5:
+            return commit(f"porttool_z80_push(s,bus,write8,s->{index});",15)
+        if sub==0xE9:
+            return f"s->cycles += 8; s->pc=s->{index}; break;"
+        if sub==0xF9:
+            return commit(f"s->sp=s->{index};",10)
+        if len(data)>=3:
+            disp=int.from_bytes(data[2:3],"little",signed=True)
+            addr=f"(uint16_t)(s->{index}+({disp}))"
+            if sub==0x36:
+                return commit(f"write8(bus,{addr},0x{data[3]:02x});",19)
+            if 0x46<=sub<=0x7E and sub&7==6 and sub!=0x76:
+                reg=registers[(sub>>3)&7]
+                return commit(f"s->{reg}=read8(bus,{addr});",19)
+            if 0x70<=sub<=0x77 and sub!=0x76:
+                return commit(f"write8(bus,{addr},s->{registers[sub&7]});",19)
     if op == 0xED and data[1] in (0xA0,0xA8,0xB0,0xB8):
         sub=data[1]
         perform=f"porttool_z80_copy_byte(s,bus,read8,write8,{int(bool(sub&8))})"
