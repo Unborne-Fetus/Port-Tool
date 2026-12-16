@@ -175,7 +175,7 @@ def inspect_z80(directory: Path, cpu: str, entries: list[int], instruction_limit
         pending.extend(target for _, target in edges if target not in attempted)
     return {"schema": "porttool.arcade-z80-flow/1", "cpu": cpu, "entry_points": entries,
             "instruction_count": len(nodes), "mapped_bytes": sum(mapped),
-            "index_halves": index_halves,
+            "index_halves": index_halves, "image_sha256": entry[0]["sha256"],
             "reached_bytes": len(owners), "limit_reached": any(pc not in attempted for pc in pending),
             "instructions": sorted(nodes, key=lambda n: n["address"]), "unresolved": issues,
             "recovered": False, "compiled": False, "gameplay_verified": False}

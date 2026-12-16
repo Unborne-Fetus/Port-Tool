@@ -1,0 +1,65 @@
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from zipfile import ZipFile
+
+from porttool.arcade import assemble_z80
+from porttool.z80c import emit_z80
+
+
+@unittest.skipUnless(shutil.which("cc") or shutil.which("clang"), "A native C compiler is required")
+class Z80StartupCTests(unittest.TestCase):
+    def test_compiled_startup_preserves_state_cycles_and_explicit_stop(self):
+        # LD SP; LD A; LD [nn], A; IM1; XOR A; LD B,2; LD HL; LD [HL], A;
+        # INC HL; DJNZ back two instructions; JP; unreachable NOPs; HALT.
+        data = bytes.fromhex("310099 3ea5 320080 ed56 af 0602 210080 77 23 10fc c31900 00 00 76")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            zf = root / "fixture.zip"
+            with ZipFile(zf, "w") as z:
+                z.writestr("fixture", data)
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps({"schema":"porttool.arcade-z80-layout/1","chips":[
+                {"cpu":"main","member":"fixture","address":0,"size":len(data),"sha256":hashlib.sha256(data).hexdigest()}
+            ]}))
+            maps = root / "maps"
+            assemble_z80(zf, manifest, maps)
+            c = root / "startup.c"
+            run = subprocess.run([sys.executable, "-m", "porttool", "emit-z80-startup",
+                                  str(maps),"main",str(c),"--entry","0"],
+                                 capture_output=True,text=True,check=True)
+            report = json.loads(run.stdout)
+            self.assertFalse(report["complete"])
+            self.assertTrue(report["translated_sites"])
+            with self.assertRaises(FileExistsError):
+                emit_z80(maps,"main",[0],c)
+            harness = root / "harness.c"
+            harness.write_text('''
+#include "startup.c"
+#include <assert.h>
+static uint8_t ram[65536];
+static unsigned writes;
+static uint8_t r(void *ctx, uint16_t address) {(void)ctx;return ram[address];}
+static void w(void *ctx, uint16_t address,uint8_t value) {
+    (void)ctx;if (++writes == 1) assert(address==0x8000 && value==0xa5);
+    ram[address]=value;
+}
+int main(void) {
+    PortToolZ80 s = {0};
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_BUDGET && s.pc==3 && s.cycles==10);
+    assert(porttool_z80_run(&s,100,0,r,w)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
+    assert(s.sp==0x9900 && s.a==0 && s.f==0x44 && s.interrupt_mode==1 && s.b==0);
+    assert(s.pc==26 && s.h==0x80 && s.l==2 && writes==3 && s.cycles==120);
+    assert(ram[0x8000]==0 && ram[0x8001]==0);
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_UNSUPPORTED);
+}
+''')
+            out = root / ("run.exe" if sys.platform == "win32" else "run")
+            cc = shutil.which("cc") or shutil.which("clang")
+            subprocess.run([cc,"-std=c11","-Wall","-Wextra","-Werror",str(harness),"-o",str(out)],check=True)
+            subprocess.run([str(out)],check=True,cwd=root)

@@ -216,3 +216,12 @@ their instruction boundaries with `inspect-z80 --index-halves`. These forms
 remain outside the default documented subset; arbitrary ignored prefixes
 remain unresolved. The length checks were cross-checked against the
 [MAME Z80 opcode table](https://github.com/mamedev/mame/blob/master/src/devices/cpu/z80/z80.lst).
+
+`emit-z80-startup` is an experimental, intentionally incomplete C emitter for
+a reviewed Z80 reset-code subset (basic loads, memory transfers, flag logic,
+and direct branches). It writes new local C source, with one compiled case
+per supported address and a bounded instruction budget. Bytes at unsupported
+addresses are not executed. The caller supplies data-bus read/write callbacks;
+the emitted code does not emulate board hardware or schedule interrupts.
+Its assembly receipt and diagnostics do not establish game compatibility.
+The C output can contain literals derived from the selected input; keep it local.

@@ -10,6 +10,7 @@ from .formats import extract_member
 from .runtime import stage_runtime
 from .arcade import assemble_z80
 from .z80 import inspect_z80
+from .z80c import emit_z80
 
 
 def main(argv=None):
@@ -32,6 +33,7 @@ def main(argv=None):
     p=commands.add_parser("extract");p.add_argument("archive",type=Path);p.add_argument("member");p.add_argument("output",type=Path)
     p=commands.add_parser("assemble-z80");p.add_argument("archive",type=Path);p.add_argument("layout",type=Path);p.add_argument("output",type=Path)
     p=commands.add_parser("inspect-z80");p.add_argument("directory",type=Path);p.add_argument("cpu");p.add_argument("--entry",type=lambda value:int(value,0),action="append",required=True);p.add_argument("--index-halves",action="store_true")
+    p=commands.add_parser("emit-z80-startup");p.add_argument("directory",type=Path);p.add_argument("cpu");p.add_argument("output",type=Path);p.add_argument("--entry",type=lambda value:int(value,0),action="append",required=True)
     p=commands.add_parser("serve");p.add_argument("--port",type=int,default=0);p.add_argument("--no-open",action="store_true")
     args=parser.parse_args(argv);log=lambda line:print(line,file=sys.stderr,flush=True)
     try:
@@ -39,6 +41,7 @@ def main(argv=None):
         elif args.command=="extract":result={"output":str(extract_member(args.archive,args.member,args.output))}
         elif args.command=="assemble-z80":result=assemble_z80(args.archive,args.layout,args.output)
         elif args.command=="inspect-z80":result=inspect_z80(args.directory,args.cpu,args.entry,index_halves=args.index_halves)
+        elif args.command=="emit-z80-startup":result=emit_z80(args.directory,args.cpu,args.entry,args.output)
         else:
             workspace=Workspace(args.workspace)
             if args.command in (None,"serve"):
