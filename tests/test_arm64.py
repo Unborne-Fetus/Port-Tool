@@ -48,7 +48,9 @@ class ARM64Tests(unittest.TestCase):
             (root / "cpu.h").write_bytes((TEMPLATES / "cpu.h").read_bytes())
             (root / "test.c").write_text(source, encoding="utf-8")
             exe = root / ("test.exe" if __import__("os").name == "nt" else "test")
-            subprocess.run([cc, "-std=c11", "-O2", str(root / "test.c"), "-o", str(exe)], check=True, capture_output=True)
+            command=[cc, "-std=c11", "-O2", str(root / "test.c"), "-o", str(exe)]
+            if __import__('os').name!='nt':command.append('-lm')
+            subprocess.run(command, check=True, capture_output=True)
             return subprocess.check_output([str(exe)], text=True)
 
     def test_flags_against_mathematical_integer_ranges(self):
@@ -85,9 +87,34 @@ class ARM64Tests(unittest.TestCase):
         self.assertFalse(indirect)
 
     def test_unsupported_simd_stops_recovery(self):
-        instructions = list(decoder().disasm(struct.pack("<I", 0x1e622820), 0))
+        instructions = list(decoder().disasm(struct.pack("<I", 0x4ea28420), 0))
         with self.assertRaises(UnsupportedARM64):
             emit_function("unsupported", instructions)
+
+    def test_scalar_float_vector_memory_and_lanes(self):
+        words=[0x1e6f1000,0x1e601001,0x1e610802,0x9e710043,0x1e602048,
+               0x4f000404,0x4e040c65,0xad0014c4,0xad4020c7,0xd65f03c0]
+        code,*_=emit_function('compiled',list(decoder().disasm(struct.pack('<10I',*words),0)))
+        source='#include "cpu.h"\n'+code+'\nint main(void){A64 c={0};c.mem=calloc(1,256);c.x[6]=64;c.x[30]=123;compiled(&c);printf("%.1f %llu %u %u %u",a64_fpget(&c,2,64),(unsigned long long)c.x[3],c.nzcv,c.v[8][0],c.v[8][12]);free(c.mem);}'
+        self.assertEqual(self.compile_run(source),'3.0 3 2 3 3')
+
+    def test_high_multiplication_and_discarded_flag_results(self):
+        import random
+        rng=random.Random(618)
+        pairs=[(0,0),(2**64-1,2**64-1),(2**63,2**63)]+[(rng.getrandbits(64),rng.getrandbits(64)) for _ in range(30)]
+        lines=['#include "cpu.h"','int main(void){']
+        expected=[]
+        for a,b in pairs:
+            for sign in (0,1):
+                left=a-(1<<64) if sign and a>>63 else a;right=b-(1<<64) if sign and b>>63 else b
+                expected.append((left*right>>64)&((1<<64)-1))
+                lines.append(f'printf("%llu\\n",(unsigned long long)a64_mulhi(UINT64_C({a}),UINT64_C({b}),{sign}));')
+        lines.append('}')
+        self.assertEqual(list(map(int,self.compile_run('\n'.join(lines)).splitlines())),expected)
+        words=[0xea22003f,0xba02003f,0xd65f03c0] # bics xzr,x1,x2; adcs xzr,x1,x2; ret
+        code,*_=emit_function('compiled',list(decoder().disasm(struct.pack('<3I',*words),0)))
+        source='#include "cpu.h"\n'+code+'\nint main(void){A64 c={0};c.x[1]=UINT64_MAX;c.x[2]=1;c.x[30]=123;compiled(&c);printf("%u",c.nzcv);}'
+        self.assertEqual(self.compile_run(source),'6')
 
     def test_nro_bounds_and_architecture_selection(self):
         with tempfile.TemporaryDirectory() as directory:

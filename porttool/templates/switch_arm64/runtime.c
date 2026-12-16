@@ -4,6 +4,7 @@
 #include "host.h"
 #include <errno.h>
 #include <sys/stat.h>
+#include <time.h>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -18,6 +19,7 @@ static A64 machine;
 static const char *data_root="porttool-data";
 static FILE *guest_files[32];
 static uint64_t max_ticks,save_at=UINT64_MAX,load_at=UINT64_MAX;
+static uint64_t fixed_epoch=UINT64_MAX;
 static unsigned save_request,saves_written,saves_loaded,fast_mode;
 static FILE *trace_file;
 typedef struct {uint64_t tick,buttons;} InputEvent;
@@ -102,10 +104,10 @@ static void a64_import(A64*c,const char*name){
     else if(API("padInitializeWithMask")){memset(a64_pointer(c,x[0],56),0,56);a64_store(c,x[0],1,1);a64_store(c,x[0]+1,1,1);a64_store(c,x[0]+4,4,1);a64_store(c,x[0]+8,4,1);}
     else if(API("padUpdate")){uint64_t old=a64_load(c,x[0]+16,8);a64_store(c,x[0]+24,8,old);a64_store(c,x[0]+16,8,c->buttons);}
     else if(API("svcSleepThread")){c->yielded=1;}
-    else if(API("malloc"))result=allocate(c,x[0]);
+    else if(API("malloc")||API("_Znwm")||API("_Znam"))result=allocate(c,x[0]);
     else if(API("calloc")){if(x[1]&&x[0]>A64_MEMORY/x[1]){a64_fail(c,"calloc overflow");return;}uint64_t n=x[0]*x[1];result=allocate(c,n);if(result)memset(a64_pointer(c,result,n),0,(size_t)n);}
     else if(API("realloc")){if(!x[0])result=allocate(c,x[1]);else if(!x[1])release(c,x[0]);else {unsigned i;for(i=0;i<c->allocations;i++)if(c->blocks[i].used&&c->blocks[i].address==x[0])break;if(i==c->allocations){a64_fail(c,"invalid realloc");return;}if(c->blocks[i].size>=x[1])result=x[0];else{result=allocate(c,x[1]);if(result)memcpy(a64_pointer(c,result,x[1]),a64_pointer(c,x[0],c->blocks[i].size),(size_t)c->blocks[i].size);release(c,x[0]);}}}
-    else if(API("free"))release(c,x[0]);
+    else if(API("free")||API("_ZdlPv")||API("_ZdaPv")||API("_ZdlPvm")||API("_ZdaPvm"))release(c,x[0]);
     else if(API("memcpy")||API("memmove")){memmove(a64_pointer(c,x[0],x[2]),a64_pointer(c,x[1],x[2]),(size_t)x[2]);result=x[0];}
     else if(API("memset")){memset(a64_pointer(c,x[0],x[2]),(int)x[1],(size_t)x[2]);result=x[0];}
     else if(API("memcmp"))result=(uint64_t)(int64_t)memcmp(a64_pointer(c,x[0],x[2]),a64_pointer(c,x[1],x[2]),(size_t)x[2]);
@@ -122,7 +124,25 @@ static void a64_import(A64*c,const char*name){
     else if(API("sprintf"))result=format_string(c,x[0],8192,x[1],2);
     else if(API("printf")||API("puts")){a64_fail(c,"console text output is not supported by the framebuffer runtime");return;}
     else if(API("abort")){a64_fail(c,"guest abort");return;}
-    else if(API("exit")){c->exited=1;c->yielded=1;}
+    else if(API("exit")){c->pc=A64_RETURN;return;}
+    else if(API("__assert_func")||API("__stack_chk_fail")||API("__cxa_pure_virtual")||API("__cxa_throw")||!strncmp(name,"_ZSt",5)) {a64_fail(c,"guest C++ exception/assertion is unsupported");return;}
+    else if(API("__cxa_atexit")||API("atexit")){if(c->exit_count>=64){a64_fail(c,"too many guest exit callbacks");return;}c->exit_actions[c->exit_count++]=(A64ExitAction){x[0],API("atexit")?0:x[1]};}
+    else if(API("__cxa_guard_acquire")){result=!a64_load(c,x[0],1);if(result){if(a64_load(c,x[0]+1,1)){a64_fail(c,"recursive C++ static initialization");return;}a64_store(c,x[0]+1,1,1);}}
+    else if(API("__cxa_guard_release")){a64_store(c,x[0],1,1);a64_store(c,x[0]+1,1,0);}
+    else if(API("__cxa_guard_abort"))a64_store(c,x[0]+1,1,0);
+    else if(API("time")){result=c->wall_epoch+c->ticks/60;if(x[0])a64_store(c,x[0],8,result);}
+    else if(API("stat")){char path[1024];result=UINT64_MAX;if(local_path(guest_string(c,x[0]),path,sizeof path)){
+#if defined(_WIN32)
+        struct _stat64 s;int ok=_stat64(path,&s)==0;
+#else
+        struct stat s;int ok=stat(path,&s)==0;
+#endif
+        if(ok){/* newlib AArch64 stat ABI, checked against the pinned SDK. */
+            memset(a64_pointer(c,x[1],104),0,104);a64_store(c,x[1],2,(uint64_t)s.st_dev);a64_store(c,x[1]+2,2,(uint64_t)s.st_ino);
+            a64_store(c,x[1]+4,4,(uint64_t)s.st_mode);a64_store(c,x[1]+8,2,(uint64_t)s.st_nlink);a64_store(c,x[1]+16,8,(uint64_t)s.st_size);
+            a64_store(c,x[1]+24,8,(uint64_t)s.st_atime);a64_store(c,x[1]+40,8,(uint64_t)s.st_mtime);a64_store(c,x[1]+56,8,(uint64_t)s.st_ctime);
+            a64_store(c,x[1]+72,8,4096);a64_store(c,x[1]+80,8,((uint64_t)s.st_size+511)/512);result=0;}
+    }}
     else if(API("romfsInit")){a64_fail(c,"RomFS is not implemented");return;}
     else if(API("romfsExit")){}
     else if(API("audoutInitialize")){c->audio_initialized=1;}
@@ -175,7 +195,7 @@ static int snapshot(int load){
 static void host_save_request(int request){save_request=(unsigned)request;}
 static void execute_until_boundary(void){
     A64*c=&machine;c->yielded=0;c->loop_budget=64000000;unsigned budget=0;
-    while(!c->yielded&&!c->exited){if(c->pc==A64_RETURN){c->exited=1;break;}a64_dispatch(c);if(++budget>10000000){a64_fail(c,"compiled-call budget exceeded before applet boundary");break;}}
+    while(!c->yielded&&!c->exited){if(c->pc==A64_RETURN){if(c->running_main&&c->exit_count){A64ExitAction action=c->exit_actions[--c->exit_count];c->pc=action.function;c->x[0]=action.argument;c->x[30]=A64_RETURN;}else {c->exited=1;break;}}a64_dispatch(c);if(++budget>10000000){a64_fail(c,"compiled-call budget exceeded before applet boundary");break;}}
 }
 static void trace_frame(void){
     A64*c=&machine;if(!trace_file)return;
@@ -192,9 +212,11 @@ static void trace_frame(void){
 static int game_start(void){
     A64*c=&machine;memset(c,0,sizeof *c);c->base=A64_BASE;c->mem=calloc(1,A64_MEMORY);if(!c->mem)return 0;
     memcpy(c->mem,a64_image,sizeof a64_image);c->text_end=c->base+A64_TEXT_SIZE;c->sp=c->base+A64_MEMORY-16;c->heap=c->base+((A64_IMAGE_END+4095)&~4095u);c->rng=1;
+    c->wall_epoch=fixed_epoch==UINT64_MAX?(uint64_t)time(NULL):fixed_epoch;fesetround(FE_TONEAREST);
     make_directory(data_root);
     for(unsigned i=0;a64_constructors[i]&&!c->failed;i++){c->pc=c->base+a64_constructors[i];c->x[30]=A64_RETURN;execute_until_boundary();if(c->yielded&&!c->exited){a64_fail(c,"constructor unexpectedly yielded");break;}c->exited=0;}
     c->pc=c->base+A64_MAIN;c->x[0]=0;c->x[1]=0;c->x[30]=A64_RETURN;
+    c->running_main=1;for(unsigned i=0;a64_finalizers[i];i++){if(c->exit_count>=64){a64_fail(c,"too many static finalizers");break;}c->exit_actions[c->exit_count++]=(A64ExitAction){c->base+a64_finalizers[i],0};}
     return !c->failed;
 }
 static int game_tick(void){
@@ -230,6 +252,7 @@ int main(int argc,char**argv){
         else if(i+1<argc&&!strcmp(argv[i],"--data-dir"))data_root=argv[++i];
         else if(i+1<argc&&!strcmp(argv[i],"--save-at"))save_at=strtoull(argv[++i],NULL,0);
         else if(i+1<argc&&!strcmp(argv[i],"--load-at"))load_at=strtoull(argv[++i],NULL,0);
+        else if(i+1<argc&&!strcmp(argv[i],"--seed-time"))fixed_epoch=strtoull(argv[++i],NULL,0);
         else {fprintf(stderr,"Unknown or incomplete argument: %s\n",argv[i]);return 2;}
     }
 #if defined(A64_HEADLESS)

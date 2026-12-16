@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <math.h>
+#include <fenv.h>
 
 #define A64_BASE UINT64_C(0x10000000)
 #define A64_MEMORY (64u*1024u*1024u)
@@ -14,15 +16,19 @@
 #define A64_BLOCKS 4096
 
 typedef struct { uint64_t address,size; uint32_t used; } A64Allocation;
+typedef struct { uint64_t function,argument; } A64ExitAction;
 typedef struct {
     uint64_t x[31],sp,pc,base;
+    unsigned char v[32][16];
     uint32_t nzcv;
     unsigned char *mem;
-    uint64_t heap,buttons,rng,ticks,frames,framebuffer,text_end,loop_budget;
+    uint64_t heap,buttons,rng,ticks,frames,framebuffer,text_end,loop_budget,wall_epoch;
     uint32_t width,height,format,linear,dirty,yielded,exited,failed;
     uint32_t allocations,audio_initialized,audio_started,audio_buffers;
+    uint32_t running_main,exit_count;
     uint64_t audio_released;
     A64Allocation blocks[A64_BLOCKS];
+    A64ExitAction exit_actions[64];
     char error[256];
 } A64;
 
@@ -50,6 +56,32 @@ static void a64_store(A64 *c,uint64_t address,unsigned size,uint64_t value) {
     for(unsigned i=0;i<size;i++)p[i]=(unsigned char)(value>>(8*i));
 }
 static int a64_backedge(A64*c){if(!c->loop_budget){a64_fail(c,"compiled loop exceeded boundary budget");return 0;}c->loop_budget--;return 1;}
+static uint64_t a64_vget(A64*c,unsigned reg,unsigned offset,unsigned bytes){uint64_t v=0;for(unsigned i=0;i<bytes;i++)v|=(uint64_t)c->v[reg][offset+i]<<(8*i);return v;}
+static void a64_vlane(A64*c,unsigned reg,unsigned offset,unsigned bytes,uint64_t value){for(unsigned i=0;i<bytes;i++)c->v[reg][offset+i]=(unsigned char)(value>>(8*i));}
+static void a64_vscalar(A64*c,unsigned reg,unsigned bytes,uint64_t value){memset(c->v[reg],0,16);for(unsigned i=0;i<bytes;i++)c->v[reg][i]=(unsigned char)(value>>(8*i));}
+static void a64_vload(A64*c,unsigned reg,uint64_t address,unsigned bytes){memset(c->v[reg],0,16);memcpy(c->v[reg],a64_pointer(c,address,bytes),bytes);}
+static void a64_vstore(A64*c,unsigned reg,uint64_t address,unsigned bytes){if(address<c->text_end){a64_fail(c,"executable memory write");fprintf(stderr,"%s\n",c->error);exit(2);}memcpy(a64_pointer(c,address,bytes),c->v[reg],bytes);}
+static void a64_vdup(A64*c,unsigned reg,unsigned total,unsigned lane,uint64_t value){memset(c->v[reg],0,16);for(unsigned i=0;i<total;i++)c->v[reg][i]=(unsigned char)(value>>(8*(i%lane)));}
+static void a64_vlogic(A64*c,unsigned dst,unsigned a,unsigned b,unsigned bytes,unsigned op){
+    for(unsigned i=0;i<bytes;i++){unsigned x=c->v[a][i],y=c->v[b][i],d=c->v[dst][i];
+        c->v[dst][i]=(unsigned char)(op==0?(x&y):op==1?(x|y):op==2?(x^y):op==3?(x&~y):op==4?(x|~y):op==5?((d&x)|(~d&y)):op==6?((d&~y)|(x&y)):op==7?((d&y)|(x&~y)):~x);}
+    if(bytes==8)memset(c->v[dst]+8,0,8);
+}
+static double a64_fpget(A64*c,unsigned reg,unsigned bits){if(bits==32){float v;memcpy(&v,c->v[reg],4);return v;}double v;memcpy(&v,c->v[reg],8);return v;}
+static void a64_fpset(A64*c,unsigned reg,unsigned bits,double value){memset(c->v[reg],0,16);if(bits==32){float v=(float)value;memcpy(c->v[reg],&v,4);}else memcpy(c->v[reg],&value,8);}
+static void a64_fpcmp(A64*c,double a,double b){c->nzcv=(isnan(a)||isnan(b))?3:a<b?8:a==b?6:2;}
+static uint64_t a64_fpint(double v,unsigned bits,unsigned sign,unsigned mode){
+    if(isnan(v))return 0;
+    v=mode==0?trunc(v):mode==1?floor(v):mode==2?ceil(v):mode==3?nearbyint(v):round(v);
+    if(sign){double limit=ldexp(1.0,(int)bits-1);if(v>=limit)return bits==64?INT64_MAX:INT32_MAX;if(v<=-limit)return bits==64?(uint64_t)INT64_MIN:(uint32_t)INT32_MIN;return (uint64_t)(int64_t)v;}
+    if(v<=0)return 0;if(v>=ldexp(1.0,(int)bits))return bits==64?UINT64_MAX:UINT32_MAX;return (uint64_t)v;
+}
+static uint64_t a64_mulhi(uint64_t a,uint64_t b,unsigned sign){
+    uint64_t a0=(uint32_t)a,a1=a>>32,b0=(uint32_t)b,b1=b>>32;
+    uint64_t low=a0*b0,t=a1*b0+(low>>32),middle=(uint32_t)t,high=t>>32;
+    t=a0*b1+middle;high+=a1*b1+(t>>32);
+    if(sign){if(a>>63)high-=b;if(b>>63)high-=a;}return high;
+}
 static uint64_t a64_mask(unsigned bits) {return bits==64?UINT64_MAX:((UINT64_C(1)<<bits)-1);}
 static uint64_t a64_sign(uint64_t value,unsigned bits) {
     uint64_t sign=UINT64_C(1)<<(bits-1);value&=a64_mask(bits);return (value^sign)-sign;

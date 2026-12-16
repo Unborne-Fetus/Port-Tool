@@ -14,6 +14,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+from capstone import arm64 as A
 
 from .arm64 import decoder, emit_function, UnsupportedARM64
 
@@ -21,6 +22,9 @@ LIMIT = 256 * 1024 * 1024
 BASE = 0x10000000
 MEMORY = 64 * 1024 * 1024
 TEMPLATES = Path(__file__).with_name("templates") / "switch_arm64"
+SDK_INITIALIZERS = {"frame_dummy", "__do_global_dtors_aux",
+                    "_GLOBAL__sub_I_eh_globals.cc", "_GLOBAL__sub_I_eh_alloc.cc",
+                    "_GLOBAL__sub_D_eh_alloc.cc", "_GLOBAL__sub_D_eh_globals.cc"}
 
 # Symbol boundaries are SDK ABI entries. No title names or fixed game addresses.
 HOOKS = {
@@ -35,6 +39,11 @@ HOOKS = {
     "audoutGetSampleRate", "audoutGetChannelCount", "audoutAppendAudioOutBuffer",
     "audoutGetReleasedAudioOutBuffer", "audoutWaitPlayFinish",
     "romfsInit", "romfsExit",
+    "time", "stat", "__cxa_atexit", "atexit", "__cxa_guard_acquire", "__cxa_guard_release", "__cxa_guard_abort",
+    "_Znwm", "_Znam", "_ZdlPv", "_ZdaPv", "_ZdlPvm", "_ZdaPvm",
+    "__assert_func", "__stack_chk_fail", "__cxa_pure_virtual", "__cxa_throw", "_ZSt9terminatev",
+    "_ZSt17__throw_bad_allocv", "_ZSt20__throw_length_errorPKc", "_ZSt19__throw_logic_errorPKc",
+    "_ZSt20__throw_out_of_rangePKc", "_ZSt24__throw_out_of_range_fmtPKcz", "_ZSt28__throw_bad_array_new_lengthv",
 }
 
 
@@ -198,6 +207,46 @@ class ELF:
         return result
 
 
+def callback_roots(instructions, elf, relocations):
+    """Prove constant callback addresses at standard C/C++ ABI boundaries.
+
+    This is bounded static address propagation, not execution. Unknown register
+    values stay unknown. It does not guess game addresses from a title database.
+    """
+    registers = {}
+    result = []
+    for i in instructions:
+        o=i.operands;m=i.mnemonic;value=None;destination=None
+        def reg(op):return registers.get(i.reg_name(op.reg)) if op.type==A.ARM64_OP_REG else None
+        if m in ("adr", "adrp"):
+            destination=i.reg_name(o[0].reg);value=o[1].imm
+        elif m in ("add","sub") and len(o)==3 and o[2].type==A.ARM64_OP_IMM:
+            destination=i.reg_name(o[0].reg);base=reg(o[1])
+            if base is not None:value=base+(o[2].imm<<o[2].shift.value)*(1 if m=="add" else -1)
+        elif m=="mov" and o[0].type==A.ARM64_OP_REG:
+            destination=i.reg_name(o[0].reg);value=reg(o[1]) if o[1].type==A.ARM64_OP_REG else (o[1].imm if o[1].type==A.ARM64_OP_IMM else None)
+        elif m=="ldr" and o[0].type==A.ARM64_OP_REG:
+            destination=i.reg_name(o[0].reg);address=None
+            if o[1].type==A.ARM64_OP_IMM:address=o[1].imm
+            elif o[1].type==A.ARM64_OP_MEM and not o[1].mem.index:
+                base=registers.get(i.reg_name(o[1].mem.base))
+                if base is not None:address=base+o[1].mem.disp
+            if address is not None:
+                try:value=relocations.get(address,struct.unpack("<Q",elf.at(address,8))[0])
+                except ValueError:pass
+        if m=="bl":
+            target=elf.symbols.get(o[0].imm,{})
+            if target.get("name") in ("atexit","__cxa_atexit"):
+                callback=registers.get("x0")
+                if callback in elf.symbols:result.append(dict(site=i.address,target=callback,symbol=elf.symbols[callback]["name"]))
+            for n in range(19):registers.pop("x"+str(n),None);registers.pop("w"+str(n),None)
+        else:
+            for written in i.regs_access()[1]:registers.pop(i.reg_name(written),None)
+            if destination is not None and value is not None:registers[destination]=value
+            if m in ("b","br","blr","ret","cbz","cbnz","tbz","tbnz") or m.startswith("b."):registers.clear()
+    return result
+
+
 def recover(nro_path, elf_path, output=None, entries=()):
     nro = read_nro(nro_path)
     elf = ELF(elf_path)
@@ -222,24 +271,31 @@ def recover(nro_path, elf_path, output=None, entries=()):
             raise ValueError(f"Entry symbol not found: {name}")
         roots.append(elf.all_symbols[name])
     constructors = []
+    finalizers = []
+    omitted_sdk_initializers = []
     relocated = dict(relocations)
-    for name in (".preinit_array", ".init_array"):
+    for name in (".preinit_array", ".init_array", ".fini_array"):
         s = elf.by_name.get(name)
         if s:
             for offset in range(0, s[5], 8):
                 addr = s[3] + offset
                 target = relocated.get(addr, struct.unpack("<Q", elf.at(addr, 8))[0])
                 f = elf.symbols.get(target)
-                if target == elf.all_symbols.get("frame_dummy"):
-                    continue  # GCC unwind registration, replaced by the native host.
+                omitted=next((n for n in SDK_INITIALIZERS if elf.all_symbols.get(n)==target),None)
+                if omitted:
+                    # Host allocator/fatal exception ABI replaces guest unwind pools
+                    # and GCC unwind registration. Application ctors still run.
+                    omitted_sdk_initializers.append(omitted)
+                    continue
                 if not f:
                     raise ValueError(f"Constructor lacks a sized function symbol: {target:#x}")
-                constructors.append(target)
-    todo = roots + constructors
+                (finalizers if name==".fini_array" else constructors).append(target)
+    todo = roots + constructors + finalizers
     functions = {}
     hooks = {}
     counts = Counter()
     indirect = []
+    callbacks = []
     failures = []
     while todo:
         address = todo.pop()
@@ -266,9 +322,12 @@ def recover(nro_path, elf_path, output=None, entries=()):
             failures.append(f"{f['name']}: {error}")
             continue
         functions[address] = dict(**f, code=code, pcs=[i.address for i in instructions])
+        referenced=callback_roots(instructions,elf,relocated)
+        callbacks.extend(referenced)
         counts.update(metrics)
         indirect.extend(sites)
         todo.extend(calls)
+        todo.extend(r["target"] for r in referenced)
     report = dict(schema="porttool.switch-aot/1", backend="arm64-static-c", cpu_interpreter=False,
                   abi="libnx-4-framebuffer", input_sha256=nro["sha256"],
                   symbols_sha256=hashlib.sha256(elf.data).hexdigest(),
@@ -276,8 +335,11 @@ def recover(nro_path, elf_path, output=None, entries=()):
                   gameplay_tested=False, functions=[{k: v for k, v in f.items() if k not in ("code", "pcs")} for f in functions.values()],
                   imports=[dict(address=a, name=n) for a, n in sorted(hooks.items())],
                   instructions=dict(sorted(counts.items())), indirect_transfers=indirect,
-                  unresolved=sorted(set(failures)), constructors=constructors,
-                  limits=["Matching ELF function symbols required", "Single-threaded integer ARM64 subset",
+                  unresolved=sorted(set(failures)), constructors=constructors, finalizers=finalizers,
+                  omitted_sdk_initializers=omitted_sdk_initializers,
+                  callbacks=callbacks,
+                  limits=["Matching ELF function symbols required", "Single-threaded ARM64 integer/scalar FP and vector transfer subset",
+                          "Default FP rounding only; FPCR/FPSR and full NEON arithmetic unsupported; C++ exceptions trap",
                           "Linear RGBA8888 libnx framebuffer; no NVN/deko3d/Horizon services",
                           "Indirect targets must have been explicitly recovered; unknown targets stop execution",
                           "Generated code, images, saves and executables contain local game data"])
@@ -302,6 +364,7 @@ def recover(nro_path, elf_path, output=None, entries=()):
     chunks.append("};")
     chunks.append(f"#define A64_IMAGE_SIZE {len(image)}u\n#define A64_IMAGE_END {nro['size'] + nro['bss']}u\n#define A64_TEXT_SIZE {nro['segments'][0]['size']}u\n#define A64_MAIN {roots[0]}ull")
     chunks.append("static const uint64_t a64_constructors[]={" + ",".join(str(v) for v in constructors + [0]) + "};")
+    chunks.append("static const uint64_t a64_finalizers[]={" + ",".join(str(v) for v in finalizers + [0]) + "};")
     chunks.extend(f["code"] for _, f in sorted(functions.items()))
     chunks.append("static void a64_dispatch(A64 *c) { switch(c->pc-c->base) {")
     for addr, f in sorted(functions.items()):
@@ -331,6 +394,7 @@ def build(directory, target="headless", compiler=None):
         command += ["-sALLOW_MEMORY_GROWTH=1", "-sEXPORTED_FUNCTIONS=['_a64_web_start','_a64_web_tick','_a64_web_key','_a64_web_pixels','_a64_web_width','_a64_web_height','_a64_web_save','_a64_web_load','_malloc','_free']", "-sEXPORTED_RUNTIME_METHODS=['ccall','FS']", "-sFORCE_FILESYSTEM=1", "-sENVIRONMENT=web", "-sMODULARIZE=1", "-sEXPORT_NAME=PortToolGame", "-lidbfs.js"]
     else:
         command += ["-DA64_HEADLESS=1"]
+        if os.name!="nt":command += ["-lm"]
     subprocess.run(command, cwd=directory, check=True)
     report = json.loads((directory / "recovery.local.json").read_text(encoding="utf-8"))
     report.update(status="compiled", compiled=True, target=target, executable=executable, build_command=command)

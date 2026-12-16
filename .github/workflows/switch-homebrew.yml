@@ -30,6 +30,10 @@ jobs:
         shell: pwsh
         run: |
           python scripts/verify_switch_homebrew.py --target windows --scratch "$env:RUNNER_TEMP/switch-local" --receipt switch-proof/windows-snake.json
+      - name: Prove an unrelated C++ homebrew and its original save file
+        shell: pwsh
+        run: |
+          python scripts/verify_switch_homebrew.py --target windows --title 2048 --scratch "$env:RUNNER_TEMP/switch-local-second" --sdk "$env:RUNNER_TEMP/switch-local/sdk" --receipt switch-proof/windows-2048.json
       - name: Publish metadata only
         uses: actions/upload-artifact@v4
         with:
@@ -39,4 +43,6 @@ jobs:
       - name: Remove local homebrew files
         if: always()
         shell: pwsh
-        run: Remove-Item -Recurse -Force "$env:RUNNER_TEMP/switch-local" -ErrorAction SilentlyContinue
+        run: |
+          Remove-Item -Recurse -Force "$env:RUNNER_TEMP/switch-local" -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force "$env:RUNNER_TEMP/switch-local-second" -ErrorAction SilentlyContinue

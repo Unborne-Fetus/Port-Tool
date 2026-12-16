@@ -33,22 +33,30 @@ class Lowerer:
     def name(self,reg):return self.i.reg_name(reg)
     def width(self,reg):
         n=self.name(reg)
+        if n[0] in 'bhsdqv':return dict(b=8,h=16,s=32,d=64,q=128,v=128)[n[0]]
         return 32 if n.startswith('w') or n.startswith('s') else 64
+    def vector(self,reg):return bool(re.fullmatch(r'[bhsdqv][0-9]+',self.name(reg)))
     def index(self,reg):
         n=self.name(reg)
         if n=='fp':return 29
         if n=='lr':return 30
-        if re.fullmatch(r'[xw][0-9]+',n):return int(n[1:])
+        if re.fullmatch(r'[xwbhsdqv][0-9]+',n):return int(n[1:])
         self.fail()
     def reg(self,reg):
         n=self.name(reg)
+        if self.vector(reg):
+            if self.width(reg)>64:self.fail()
+            return f'a64_vget(c,{self.index(reg)},0,{self.width(reg)//8})'
         if n in ('xzr','wzr'):return '0ull'
         if n in ('sp','wsp'):value='c->sp'
         else:value=f'c->x[{self.index(reg)}]'
         return f'((uint32_t){value})' if n.startswith('w') else value
     def write(self,reg,value):
         n=self.name(reg)
-        if n in ('xzr','wzr'):return '(void)0;'
+        if self.vector(reg):
+            if self.width(reg)>64:self.fail()
+            return f'a64_vscalar(c,{self.index(reg)},{self.width(reg)//8},{value});'
+        if n in ('xzr','wzr'):return '(void)('+value+');'
         dest='c->sp' if n in ('sp','wsp') else f'c->x[{self.index(reg)}]'
         return dest+' = '+(f'(uint32_t)({value})' if n.startswith('w') else f'(uint64_t)({value})')+';'
     def val(self,op):
@@ -81,8 +89,88 @@ class Lowerer:
             value=f'({value}+{self.val(idx)})'
         return f'({value}+INT64_C({op.mem.disp}))'
 
+    def fp(self,op):
+        if op.type==A.ARM64_OP_FP:return repr(op.fp)
+        if op.type!=A.ARM64_OP_REG or self.width(op.reg) not in (32,64) or not self.vector(op.reg):self.fail()
+        return f'a64_fpget(c,{self.index(op.reg)},{self.width(op.reg)})'
+    def fpwrite(self,reg,value):
+        if self.width(reg) not in (32,64) or not self.vector(reg):self.fail()
+        return f'a64_fpset(c,{self.index(reg)},{self.width(reg)},{value});'
+    def arrangement(self,op):
+        shapes={A.ARM64_VAS_8B:(8,1),A.ARM64_VAS_16B:(16,1),A.ARM64_VAS_4H:(8,2),A.ARM64_VAS_8H:(16,2),A.ARM64_VAS_2S:(8,4),A.ARM64_VAS_4S:(16,4),A.ARM64_VAS_1D:(8,8),A.ARM64_VAS_2D:(16,8)}
+        if op.vas not in shapes:self.fail()
+        return shapes[op.vas]
+    def lane(self,op):
+        sizes={A.ARM64_VAS_1B:1,A.ARM64_VAS_1H:2,A.ARM64_VAS_1S:4,A.ARM64_VAS_1D:8}
+        if op.vector_index<0 or op.vas not in sizes:self.fail()
+        size=sizes[op.vas]
+        if (op.vector_index+1)*size>16:self.fail()
+        return op.vector_index*size,size
+    def lane_value(self,op):
+        if self.vector(op.reg):
+            offset,size=self.lane(op)
+            return f'a64_vget(c,{self.index(op.reg)},{offset},{size})'
+        return self.val(op)
+    def simd(self):
+        m=self.i.mnemonic;o=self.ops
+        if m in ('movi','dup'):
+            total,lane=(8,8) if self.name(o[0].reg).startswith('d') else self.arrangement(o[0])
+            if m=='movi':
+                if o[1].shift.type not in (A.ARM64_SFT_INVALID,A.ARM64_SFT_LSL):self.fail()
+                value=self.val(o[1])
+            else:
+                value=self.lane_value(o[1])
+            return [f'a64_vdup(c,{self.index(o[0].reg)},{total},{lane},{value});']
+        if m in ('mov','ins','umov','smov') and any(op.type==A.ARM64_OP_REG and op.vector_index>=0 for op in o):
+            value=self.lane_value(o[1])
+            if o[0].vector_index>=0:
+                offset,size=self.lane(o[0]);return [f'a64_vlane(c,{self.index(o[0].reg)},{offset},{size},{value});']
+            if m=='smov':value=f'a64_sign({value},{self.lane(o[1])[1]*8})'
+            return [self.write(o[0].reg,value)]
+        if m=='mov' and self.vector(o[0].reg) and self.vector(o[1].reg):
+            total,_=self.arrangement(o[0]);return [f'memcpy(c->v[{self.index(o[0].reg)}],c->v[{self.index(o[1].reg)}],{total});',*( [f'memset(c->v[{self.index(o[0].reg)}]+8,0,8);'] if total==8 else [])]
+        if m in ('and','orr','eor','bic','orn','bsl','bit','bif','not','mvn') and self.vector(o[0].reg):
+            total,_=self.arrangement(o[0]);code={'and':0,'orr':1,'eor':2,'bic':3,'orn':4,'bsl':5,'bit':6,'bif':7,'not':8,'mvn':8}[m]
+            return [f'a64_vlogic(c,{self.index(o[0].reg)},{self.index(o[1].reg)},{self.index(o[2].reg) if len(o)>2 else 0},{total},{code});']
+        self.fail()
+
+    def floating(self):
+        m=self.i.mnemonic;o=self.ops
+        if m=='fmov':
+            if o[1].type==A.ARM64_OP_FP:return [self.fpwrite(o[0].reg,self.fp(o[1]))]
+            return [self.write(o[0].reg,self.reg(o[1].reg))]
+        if m in ('fadd','fsub','fmul','fdiv'):
+            operator={'fadd':'+','fsub':'-','fmul':'*','fdiv':'/'}[m]
+            # Cast inputs to float for binary32, avoiding double-rounding.
+            typ='float' if self.width(o[0].reg)==32 else 'double'
+            return [self.fpwrite(o[0].reg,f'(({typ}){self.fp(o[1])}){operator}(({typ}){self.fp(o[2])})')]
+        if m in ('fneg','fabs','fsqrt','fcvt'):
+            value=self.fp(o[1])
+            if m=='fneg':value='-('+value+')'
+            elif m=='fabs':value='fabs('+value+')'
+            elif m=='fsqrt':value=('sqrtf((float)' if self.width(o[0].reg)==32 else 'sqrt(')+value+')'
+            return [self.fpwrite(o[0].reg,value)]
+        if m in ('fcmp','fcmpe'):
+            return [f'a64_fpcmp(c,{self.fp(o[0])},{self.fp(o[1])});']
+        if m=='fcsel':return [self.fpwrite(o[0].reg,f'({self.condition()})?({self.fp(o[1])}):({self.fp(o[2])})')]
+        if m in ('scvtf','ucvtf'):
+            typ=('int' if m=='scvtf' else 'uint')+str(self.width(o[1].reg))+'_t'
+            value=f'(double)({typ})({self.reg(o[1].reg)})'
+            if len(o)>2:value=f'ldexp({value},-{o[2].imm})'
+            return [self.fpwrite(o[0].reg,value)]
+        if re.fullmatch(r'fcvt[zmpna][su]',m):
+            mode={'z':0,'m':1,'p':2,'n':3,'a':4}[m[4]];value=self.fp(o[1])
+            if len(o)>2:value=f'ldexp({value},{o[2].imm})'
+            return [self.write(o[0].reg,f'a64_fpint({value},{self.width(o[0].reg)},{int(m[-1]=="s")},{mode})')]
+        if m in ('frintz','frintm','frintp','frintn','frinta'):
+            fn={'frintz':'trunc','frintm':'floor','frintp':'ceil','frintn':'nearbyint','frinta':'round'}[m]
+            return [self.fpwrite(o[0].reg,f'{fn}({self.fp(o[1])})')]
+        self.fail()
+
     def lower(self):
         i=self.i;m=i.mnemonic;o=self.ops
+        if m.startswith('f') or m in ('scvtf','ucvtf'):return self.floating()
+        if m in ('movi','dup','ins','umov','smov') or m=='mov' and any(op.type==A.ARM64_OP_REG and op.vector_index>=0 for op in o) or o and o[0].type==A.ARM64_OP_REG and self.name(o[0].reg).startswith('v') and m not in ('ldr','str','ldp','stp'):return self.simd()
         if m in ('nop','hint','prfm','prfum','isb','dmb','dsb'):return ['(void)0;']
         if m in ('adr','adrp'):return [self.write(o[0].reg,f'c->base+UINT64_C(0x{o[1].imm:x})')]
         if m in ('mov','movz','movn','movk'):
@@ -107,8 +195,10 @@ class Lowerer:
         if m in ('and','ands','orr','orn','eor','eon','bic','bics'):
             a,b=self.val(o[1]),self.val(o[2]);operator={'and':'&','ands':'&','orr':'|','orn':'|','eor':'^','eon':'^','bic':'&','bics':'&'}[m]
             if m in ('orn','eon','bic','bics'):b=f'~({b})'
-            v=f'({a}){operator}({b})';result=[self.write(o[0].reg,v)]
-            if m in ('ands','bics'):result.append(f'a64_flags_logic(c,{self.reg(o[0].reg)},{self.width(o[0].reg)});')
+            v=f'({a}){operator}({b})'
+            if m in ('ands','bics'):
+                return [f'uint64_t result={v};',f'a64_flags_logic(c,result,{self.width(o[0].reg)});',self.write(o[0].reg,'result')]
+            result=[self.write(o[0].reg,v)]
             return result
         if m in ('mul','madd','msub','mneg','umull','smull','umaddl','smaddl','umsubl','smsubl'):
             a,b=self.val(o[1]),self.val(o[2])
@@ -122,6 +212,8 @@ class Lowerer:
             return [self.write(o[0].reg,v)]
         if m in ('udiv','sdiv'):
             return [self.write(o[0].reg,f'a64_div({self.val(o[1])},{self.val(o[2])},{self.width(o[0].reg)},{1 if m=="sdiv" else 0})')]
+        if m in ('umulh','smulh'):
+            return [self.write(o[0].reg,f'a64_mulhi({self.val(o[1])},{self.val(o[2])},{int(m=="smulh")})')]
         if m in ('lsl','lsr','asr','ror'):
             bits=self.width(o[0].reg);a,b=self.val(o[1]),f'({self.val(o[2])}&{bits-1})'
             if m=='ror':v=f'a64_ror({a},{b},{bits})'
@@ -158,7 +250,6 @@ class Lowerer:
             return [self.write(o[0].reg,f'a64_bits({self.val(o[1])},{self.width(o[0].reg)},{dict(clz=0,rbit=1,rev=2,rev16=3,rev32=4)[m]})')]
         if m.startswith(('ldr','ldur','ldar','str','stur','stlr')) or m in ('ldp','stp','ldnp','stnp'):
             pair=m in ('ldp','stp','ldnp','stnp');loading=m.startswith('ld');memop=o[2] if pair else o[1]
-            if self.name(o[0].reg).startswith(('q','v','d','s')):self.fail()
             width=self.width(o[0].reg)//8
             if m.endswith(('sb','b')):width=1
             elif m.endswith(('sh','h')):width=2
@@ -167,7 +258,9 @@ class Lowerer:
             addr=self.address(memop);result=[f'uint64_t addr={addr};']
             for j,operand in enumerate(o[:2] if pair else o[:1]):
                 at=f'addr+{j*width}'
-                if loading:
+                if self.vector(operand.reg):
+                    result.append(f'a64_v{"load" if loading else "store"}(c,{self.index(operand.reg)},{at},{width});')
+                elif loading:
                     v=f'a64_load(c,{at},{width})'
                     if signed:v=f'a64_sign({v},{width*8})'
                     result.append(self.write(operand.reg,v))
