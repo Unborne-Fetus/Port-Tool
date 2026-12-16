@@ -11,7 +11,8 @@ from .formats import safe_member, sha256
 
 SOURCE_EXTENSIONS = {".c", ".cc", ".cpp", ".h", ".hpp", ".inc", ".inl"}
 SKIP_NAMES = {".git", ".hg", ".svn", ".env", ".venv", "__pycache__", "node_modules",
-              "CMakeCache.txt", "CMakeFiles"}
+              "CMakeCache.txt", "CMakeFiles", "_deps", ".cache"}
+ROOT_OUTPUT_DIRS = {"build", "dist", "_build"}
 
 
 def _regular_inside(root: Path, relative: str) -> Path:
@@ -123,6 +124,7 @@ def stage_runtime(project, template: Path, overlay: str, output: Path, adapter: 
         for name in names:
             path = base / name
             if (name in SKIP_NAMES or name.startswith(".env.") or path.is_symlink()
+                    or (not relative.parts and name in ROOT_OUTPUT_DIRS and path.is_dir())
                     or not (path.is_file() or path.is_dir()) or (*relative.parts, name) == target.parts):
                 ignored.add(name)
         return ignored

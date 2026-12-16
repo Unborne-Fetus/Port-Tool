@@ -34,6 +34,20 @@ class RuntimeStagingTests(unittest.TestCase):
             {"recovery": self.recovery, "source": {"sha256": "1" * 64}})
         self.out = self.root / "staged"
 
+    def test_stage_skips_root_build_artifacts_not_nested_source(self):
+        for folder in ("build/platform/upstream", "dist/web", "_build", ".cache/toolchains"):
+            d=self.template/folder
+            d.mkdir(parents=True)
+            (d/"stale-program.wasm").write_bytes(b"stale")
+        nested=self.template/"native/build"
+        nested.mkdir(parents=True)
+        (nested/"helper.c").write_text("int compiled_authored_source;")
+        stage_runtime(self.project,self.template,self.overlay,self.out)
+        for folder in ("build","dist","_build",".cache"):
+            self.assertFalse((self.out/folder).exists(),folder)
+            self.assertTrue((self.template/folder).exists(),folder)
+        self.assertEqual((self.out/"native/build/helper.c").read_text(),"int compiled_authored_source;")
+
     def test_stage_replaces_only_generated_copy(self):
         receipt = stage_runtime(self.project, self.template, self.overlay, self.out)
         self.assertEqual(receipt["files"], 1)

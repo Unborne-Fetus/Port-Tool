@@ -186,6 +186,12 @@ A CMake template can opt into its own platform features using
 booleans, for example `"web_options": {"BUILD_WEB_PLAYER": true}`. Toolchain
 settings and arbitrary command-line arguments are not accepted in these maps.
 
+For a reproducible local runtime stage, keep authored sources outside the
+root output directories `build/`, `_build/` and `dist/`. Staging skips
+these previous builds, dependency caches and CMake state while preserving
+ordinary nested source folders. It never alters the template.
+
+
 ### Local Z80 arcade chip maps
 
 Use `python -m porttool assemble-z80 set.zip reviewed-layout.json new-output-dir`
