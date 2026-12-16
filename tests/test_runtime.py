@@ -63,3 +63,41 @@ class RuntimeStagingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             stage_runtime(self.project, self.template, self.overlay, self.out)
         self.assertTrue((self.out / "preserve").is_file())
+
+    def test_hash_bound_adapter_stages_include_and_exact_replacement(self):
+        self.code.write_bytes(b'#include "recomp.h"\r\nint answer(void) { return 42; }\r\n')
+        original = self.generated / "funcs.h"
+        original.write_bytes(b"/* Generated interface. */\n")
+        reviewed = self.template / self.overlay / "funcs.h"
+        reviewed.write_bytes(b"/* Reviewed host interface. */\n")
+        self.manifest.write_text(json.dumps([{"path": p.relative_to(self.project_dir).as_posix(),
+            "size": p.stat().st_size, "sha256": sha256(p)} for p in [self.code, original]]))
+        adapter = {"source_sha256": "1" * 64,
+                   "c_include": {"after": "recomp.h", "add": "funcs.h"},
+                   "replacements": {"funcs.h": {"recovered_sha256": sha256(original),
+                                               "reviewed_sha256": sha256(reviewed)}}}
+        for key, value in (("source_sha256", "2" * 64), ("unexpected_program", "run.sh")):
+            with self.assertRaises(ValueError):
+                stage_runtime(self.project, self.template, self.overlay, self.out,
+                              dict(adapter, **{key: value}))
+            self.assertFalse(self.out.exists())
+        good = reviewed.read_bytes()
+        reviewed.write_bytes(b"edited after review")
+        with self.assertRaisesRegex(ValueError, "template bytes"):
+            stage_runtime(self.project, self.template, self.overlay, self.out, adapter)
+        self.assertFalse(self.out.exists())
+        reviewed.write_bytes(good)
+        receipt = stage_runtime(self.project, self.template, self.overlay, self.out, adapter)
+        result = self.out / self.overlay / "chunks/example.c"
+        self.assertEqual(result.read_bytes(), self.code.read_bytes().replace(
+            b'#include "recomp.h"\r\n', b'#include "recomp.h"\r\n#include "funcs.h"\r\n'))
+        self.assertEqual((self.out / self.overlay / "funcs.h").read_bytes(), good)
+        self.assertEqual(receipt["adapter"]["output_sha256"]["chunks/example.c"], sha256(result))
+        self.assertEqual(original.read_bytes(), b"/* Generated interface. */\n")
+
+    def test_adapter_refuses_missing_include_anchor(self):
+        adapter = {"source_sha256": "1" * 64,
+                   "c_include": {"after": "recomp.h", "add": "funcs.h"}}
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            stage_runtime(self.project, self.template, self.overlay, self.out, adapter)
+        self.assertFalse(self.out.exists())

@@ -49,7 +49,7 @@ def main(argv=None):
                     runtime=project.settings().get("runtime",{})
                     if not runtime.get("source_dir"):
                         raise ValueError("Configure a trusted runtime.source_dir first")
-                    result=stage_runtime(project,Path(runtime["source_dir"]),runtime.get("recovery_overlay"),args.output)
+                    result=stage_runtime(project,Path(runtime["source_dir"]),runtime.get("recovery_overlay"),args.output,runtime.get("recovery_adapter"))
                 elif args.command=="handoff":
                     from .handoff import packet
                     result=packet(project,json.loads(args.issue.read_text(encoding="utf-8")) if args.issue else None)

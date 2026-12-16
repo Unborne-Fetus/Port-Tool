@@ -133,9 +133,9 @@ def recover(project, options, log):
         raise ValueError("This input has analysis support but no C recovery backend yet. Extract its executable or implement an architecture backend; no emulator fallback will be used.")
     audit=_audit(generated)
     if not audit["c_files"]: raise RuntimeError("The recompiler did not produce C source")
-    files=[{"path":str(p.relative_to(project.root)),"size":p.stat().st_size,"sha256":sha256(p)} for p in generated.rglob("*") if p.is_file()]
+    files=[{"path":p.relative_to(project.root).as_posix(),"size":p.stat().st_size,"sha256":sha256(p)} for p in generated.rglob("*") if p.is_file()]
     write_json(stage/"files.json",files)
-    report["recovery"]={"backend":backend,"directory":str(generated.relative_to(project.root)),"run_id":run_id,"c_files":audit["c_files"],"fallback_sites":audit["fallback_sites"],"manifest":str((stage/"files.json").relative_to(project.root)),"artifact_count":len(files),"playable":False}
+    report["recovery"]={"backend":backend,"directory":generated.relative_to(project.root).as_posix(),"run_id":run_id,"c_files":audit["c_files"],"fallback_sites":audit["fallback_sites"],"manifest":(stage/"files.json").relative_to(project.root).as_posix(),"artifact_count":len(files),"playable":False}
     if lowered:
         report["recovery"]["static_sites_lowered"]=len(lowered)
         report["recovery"]["static_lowering_manifest"]=str((stage/"static-lowering.json").relative_to(project.root))
@@ -151,11 +151,21 @@ def recover(project, options, log):
     project.save(report);return report["recovery"]
 
 
+def runtime_cmake_options(runtime, target):
+    switches = runtime.get(target + "_options", {})
+    if (not isinstance(switches, dict) or len(switches) > 32
+            or any(not isinstance(key, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}", key)
+                   or key.startswith("CMAKE_") or type(value) is not bool
+                   for key, value in switches.items())):
+        raise ValueError("Runtime build options must be named CMake project booleans")
+    return [f"-D{key}:BOOL={'ON' if value else 'OFF'}" for key, value in sorted(switches.items())]
+
+
 def build(project, options, log):
     _,settings=verify_source(project);report=project.report();target=options.get("target","native")
     if target not in ("native","web","cpu"): raise ValueError("Target must be native, web, or cpu")
     stage=project.root/"builds"/(target+"-"+uuid.uuid4().hex[:10]);stage.mkdir(parents=True)
-    toolchain_args=[]
+    toolchain_args=[];runtime_args=[]
     if target=="cpu":
         recovery=report.get("recovery")
         if not recovery or recovery["backend"]!="dolrecomp": raise ValueError("Recover PowerPC C first, or attach a full runtime project to build this architecture")
@@ -171,11 +181,14 @@ def build(project, options, log):
         runtime=settings.get("runtime",{});src=Path(runtime.get("source_dir", ""))
         if not runtime.get("source_dir") or not (src/"CMakeLists.txt").is_file():
             raise ValueError("Attach a CMake runtime project in Build settings. Recovered CPU code alone is not a playable Windows/web port.")
+        runtime_args=runtime_cmake_options(runtime,target)
         src=src.resolve()
+        if runtime.get("recovery_adapter") is not None and not runtime.get("recovery_overlay"):
+            raise ValueError("A runtime adapter requires a generated-source overlay")
         if runtime.get("recovery_overlay"):
             template=src
             src=stage/"runtime-source"
-            stage_runtime(project,template,runtime["recovery_overlay"],src)
+            stage_runtime(project,template,runtime["recovery_overlay"],src,runtime.get("recovery_adapter"))
         build_target=runtime.get(target+"_target","");artifacts=runtime.get(target+"_artifacts",[])
         if not isinstance(artifacts,list) or not artifacts: raise ValueError("List the target's output files relative to its build directory before building")
         for path in artifacts: safe_member(path)
@@ -186,7 +199,7 @@ def build(project, options, log):
             toolchain_args=["-DCMAKE_TOOLCHAIN_FILE="+str(toolchain)]
     build_dir=stage/"output"
     cmake=find_tool("cmake",settings)
-    run([cmake,"-S",str(src),"-B",str(build_dir),"-DCMAKE_BUILD_TYPE=Release"]+toolchain_args,stage,log)
+    run([cmake,"-S",str(src),"-B",str(build_dir),"-DCMAKE_BUILD_TYPE=Release"]+toolchain_args+runtime_args,stage,log)
     command=[cmake,"--build",str(build_dir),"--config","Release","--parallel","2"]
     if build_target: command += ["--target",build_target]
     run(command,stage,log)
@@ -197,7 +210,7 @@ def build(project, options, log):
         if any(not p.is_file() for p in output): raise RuntimeError("Build completed, but a declared output artifact is missing")
     if not output: raise RuntimeError("The compiler did not produce the declared target")
     record={"id":stage.name,"target":target,"state":"compiled","gameplay_verified":False,"created_at":datetime.now(timezone.utc).isoformat(),
-            "artifacts":[{"path":str(p.relative_to(project.root)),"sha256":sha256(p),"size":p.stat().st_size} for p in output]}
+            "artifacts":[{"path":p.relative_to(project.root).as_posix(),"sha256":sha256(p),"size":p.stat().st_size} for p in output]}
     write_json(stage/"result.json",record);report["builds"].append(record);project.save(report);return record
 
 

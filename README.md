@@ -169,3 +169,19 @@ their exclusion.
 
 Set `runtime.n64_functions_per_file` to 1 when your runtime expects one
 C file per function rather than the default batches of 50.
+
+If a trusted native host uses a reviewed generated-source adaptation, set
+`runtime.recovery_adapter` in the local project configuration. The adapter
+requires the exact input `source_sha256`. An optional `c_include` rule names
+two local headers (`after` and `add`) and inserts the second after exactly one
+occurrence of the first in each generated C file. Explicit
+`replacements` map relative generated paths to `recovered_sha256` and
+`reviewed_sha256`: the staged file may use a source from the template at that
+same path only when both reviewed byte hashes match. The staging receipt
+records the resulting hashes. This is not a patch importer, does not execute
+anything during staging, and does not change the review-only inbox.
+
+A CMake template can opt into its own platform features using
+`runtime.native_options` and `runtime.web_options`. Set project switches to JSON
+booleans, for example `"web_options": {"BUILD_WEB_PLAYER": true}`. Toolchain
+settings and arbitrary command-line arguments are not accepted in these maps.

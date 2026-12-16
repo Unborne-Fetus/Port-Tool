@@ -82,6 +82,16 @@ class CoreTests(unittest.TestCase):
         source.write_bytes(dol(value=99))
         with self.assertRaisesRegex(ValueError,"source changed"):perform(p,"assets")
 
+    def test_runtime_build_options_are_local_and_target_specific(self):
+        from porttool.operations import runtime_cmake_options
+        settings = {"web_options": {"ENABLE_VIDEO": True, "BUILD_TESTING": False}}
+        self.assertEqual(runtime_cmake_options(settings, "web"),
+                         ["-DBUILD_TESTING:BOOL=OFF", "-DENABLE_VIDEO:BOOL=ON"])
+        self.assertEqual(runtime_cmake_options(settings, "native"), [])
+        for bad in ({"CMAKE_TOOLCHAIN_FILE": True}, {"ENABLE_VIDEO": "ON"}, {"BUILD=BAD": True}):
+            with self.assertRaises(ValueError):
+                runtime_cmake_options({"web_options": bad}, "web")
+
     def test_task_cannot_supply_arbitrary_commands_or_a_different_input(self):
         p=Workspace(self.root/"work").create(self.file("source.dol",dol()));r=p.report()
         task={"schema":"porttool.task/1","project_id":r["id"],"source_sha256":r["source"]["sha256"],"kind":"analyze","parameters":{"shell":"bad"}}

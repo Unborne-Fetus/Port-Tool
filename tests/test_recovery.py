@@ -32,9 +32,9 @@ class RecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);source=root/"input.dol";source.write_bytes(dol());p=Workspace(root/"work").create(source)
             runtime=root/"runtime";runtime.mkdir();(runtime/"main.c").write_text('int main(void){return 0;}\n')
-            (runtime/"CMakeLists.txt").write_text('cmake_minimum_required(VERSION 3.20)\nproject(RuntimeCheck C)\nadd_executable(runtime_check main.c)\n')
+            (runtime/"CMakeLists.txt").write_text('cmake_minimum_required(VERSION 3.20)\nproject(RuntimeCheck C)\nif(NOT TEST_RUNTIME_FLAG)\nmessage(FATAL_ERROR "Missing native build option")\nendif()\nadd_executable(runtime_check main.c)\n')
             artifact="Release/runtime_check.exe" if os.name=="nt" else "runtime_check"
-            settings={"source_dir":str(runtime),"native_target":"runtime_check","native_artifacts":[artifact]}
+            settings={"source_dir":str(runtime),"native_target":"runtime_check","native_artifacts":[artifact],"native_options":{"TEST_RUNTIME_FLAG":True}}
             p.configure({"runtime":settings,"tools":{"cmake":shutil.which("cmake")}})
             out=perform(p,"build",{"target":"native"});self.assertEqual(out["state"],"compiled")
             subprocess.run([str(p.root/out["artifacts"][0]["path"])],check=True)
@@ -48,8 +48,8 @@ class RecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);source=root/"input.dol";source.write_bytes(dol());p=Workspace(root/"work").create(source)
             runtime=root/"runtime";runtime.mkdir();(runtime/"main.c").write_text('int main(void){return 0;}\n')
-            (runtime/"CMakeLists.txt").write_text('cmake_minimum_required(VERSION 3.20)\nproject(WebRuntimeCheck C)\nadd_executable(runtime_check main.c)\n')
-            p.configure({"tools":{"cmake":shutil.which("cmake"),"emcmake":EMCMAKE},"runtime":{"source_dir":str(runtime),"web_target":"runtime_check","web_artifacts":["runtime_check.js","runtime_check.wasm"]}})
+            (runtime/"CMakeLists.txt").write_text('cmake_minimum_required(VERSION 3.20)\nproject(WebRuntimeCheck C)\nif(NOT TEST_RUNTIME_FLAG)\nmessage(FATAL_ERROR "Missing web build option")\nendif()\nadd_executable(runtime_check main.c)\n')
+            p.configure({"tools":{"cmake":shutil.which("cmake"),"emcmake":EMCMAKE},"runtime":{"source_dir":str(runtime),"web_target":"runtime_check","web_artifacts":["runtime_check.js","runtime_check.wasm"],"web_options":{"TEST_RUNTIME_FLAG":True}}})
             out=perform(p,"build",{"target":"web"});self.assertEqual(out["state"],"compiled")
             js=p.root/next(a["path"] for a in out["artifacts"] if a["path"].endswith(".js"))
             wasm=p.root/next(a["path"] for a in out["artifacts"] if a["path"].endswith(".wasm"))
