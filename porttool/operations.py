@@ -14,6 +14,7 @@ from .analysis import analyze
 from .formats import canonical_n64, sha256, safe_member
 from .projects import write_json
 from .powerpc import lower_static_gekko, stage_support
+from .runtime import stage_runtime
 
 
 def resource_root():
@@ -156,7 +157,12 @@ def build(project, options, log):
         runtime=settings.get("runtime",{});src=Path(runtime.get("source_dir", ""))
         if not runtime.get("source_dir") or not (src/"CMakeLists.txt").is_file():
             raise ValueError("Attach a CMake runtime project in Build settings. Recovered CPU code alone is not a playable Windows/web port.")
-        src=src.resolve();build_target=runtime.get(target+"_target","");artifacts=runtime.get(target+"_artifacts",[])
+        src=src.resolve()
+        if runtime.get("recovery_overlay"):
+            template=src
+            src=stage/"runtime-source"
+            stage_runtime(project,template,runtime["recovery_overlay"],src)
+        build_target=runtime.get(target+"_target","");artifacts=runtime.get(target+"_artifacts",[])
         if not isinstance(artifacts,list) or not artifacts: raise ValueError("List the target's output files relative to its build directory before building")
         for path in artifacts: safe_member(path)
         if target=="web":

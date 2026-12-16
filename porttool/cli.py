@@ -7,6 +7,7 @@ from .analysis import capabilities
 from .projects import Workspace
 from .operations import perform, run_task
 from .formats import extract_member
+from .runtime import stage_runtime
 
 
 def main(argv=None):
@@ -20,6 +21,7 @@ def main(argv=None):
         p=commands.add_parser(name);p.add_argument("project_id")
     p=commands.add_parser("handoff");p.add_argument("project_id");p.add_argument("--issue",type=Path);p.add_argument("--output",type=Path)
     p=commands.add_parser("build");p.add_argument("project_id");p.add_argument("--target",choices=["native","web","cpu"],default="native")
+    p=commands.add_parser("stage-runtime");p.add_argument("project_id");p.add_argument("output",type=Path)
     p=commands.add_parser("configure");p.add_argument("project_id");p.add_argument("file",type=Path)
     p=commands.add_parser("run-task");p.add_argument("project_id");p.add_argument("task",type=Path)
     p=commands.add_parser("exchange-export");p.add_argument("project_id");p.add_argument("--issue",type=Path);p.add_argument("--message",default="");p.add_argument("--file",action="append",type=Path,default=[]);p.add_argument("--output",type=Path,required=True)
@@ -43,6 +45,11 @@ def main(argv=None):
                 if args.command=="configure":
                     project.configure(json.loads(args.file.read_text(encoding="utf-8")));result={"configured":True}
                 elif args.command=="report":result=project.report()
+                elif args.command=="stage-runtime":
+                    runtime=project.settings().get("runtime",{})
+                    if not runtime.get("source_dir"):
+                        raise ValueError("Configure a trusted runtime.source_dir first")
+                    result=stage_runtime(project,Path(runtime["source_dir"]),runtime.get("recovery_overlay"),args.output)
                 elif args.command=="handoff":
                     from .handoff import packet
                     result=packet(project,json.loads(args.issue.read_text(encoding="utf-8")) if args.issue else None)

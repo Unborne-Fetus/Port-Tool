@@ -1,0 +1,65 @@
+from pathlib import Path
+from types import SimpleNamespace
+import json
+import tempfile
+import unittest
+
+from porttool.formats import sha256
+from porttool.runtime import stage_runtime
+
+
+class RuntimeStagingTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.template = self.root / "template"
+        self.overlay = "native/recompiled"
+        old = self.template / self.overlay / "obsolete.c"
+        old.parent.mkdir(parents=True)
+        old.write_text("existing")
+        (self.template / "CMakeLists.txt").write_text("project(Test)")
+        (self.template / ".env").write_text("excluded")
+        self.project_dir = self.root / "project"
+        self.generated = self.project_dir / "run/code"
+        self.code = self.generated / "chunks/example.c"
+        self.code.parent.mkdir(parents=True)
+        self.code.write_text("int answer(void) { return 42; }")
+        self.manifest = self.project_dir / "run/files.json"
+        self.manifest.write_text(json.dumps([{"path": "run/code/chunks/example.c",
+            "size": self.code.stat().st_size, "sha256": sha256(self.code)}]))
+        self.recovery = {"run_id": "run", "directory": "run/code",
+                         "manifest": "run/files.json", "fallback_sites": 0}
+        self.project = SimpleNamespace(root=self.project_dir, report=lambda:
+            {"recovery": self.recovery, "source": {"sha256": "1" * 64}})
+        self.out = self.root / "staged"
+
+    def test_stage_replaces_only_generated_copy(self):
+        receipt = stage_runtime(self.project, self.template, self.overlay, self.out)
+        self.assertEqual(receipt["files"], 1)
+        self.assertFalse(receipt["gameplay_verified"])
+        self.assertEqual((self.out / self.overlay / "chunks/example.c").read_bytes(), self.code.read_bytes())
+        self.assertFalse((self.out / self.overlay / "obsolete.c").exists())
+        self.assertFalse((self.out / ".env").exists())
+        self.assertTrue((self.template / self.overlay / "obsolete.c").is_file())
+
+    def test_rejects_unresolved_and_edited_recovery(self):
+        self.recovery["fallback_sites"] = 1
+        with self.assertRaisesRegex(ValueError, "fallback"):
+            stage_runtime(self.project, self.template, self.overlay, self.out)
+        self.recovery["fallback_sites"] = 0
+        self.code.write_text("tampered")
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            stage_runtime(self.project, self.template, self.overlay, self.out)
+        self.assertFalse(self.out.exists())
+
+    def test_no_overlay_escape_or_overwrite(self):
+        with self.assertRaises(ValueError):
+            stage_runtime(self.project, self.template, "../other", self.out)
+        with self.assertRaises(ValueError):
+            stage_runtime(self.project, self.template, self.overlay, self.template)
+        self.out.mkdir()
+        (self.out / "preserve").touch()
+        with self.assertRaises(ValueError):
+            stage_runtime(self.project, self.template, self.overlay, self.out)
+        self.assertTrue((self.out / "preserve").is_file())

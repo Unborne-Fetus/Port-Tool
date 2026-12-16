@@ -141,3 +141,20 @@ files, lowers the known fixed instructions into C and records their original
 words, addresses and cycle costs. Unrecognized instructions remain visible
 in the fallback audit. The normal **Build CPU** operation compiles with the
 selected support; it does not supply video, audio, input, or a playable host.
+
+### Build a trusted runtime with fresh recovery
+
+Attach a local source template through `runtime.source_dir` and set
+`runtime.recovery_overlay` to its generated-source subdirectory (for example
+`native/recompiled`). Port Tool will build a disposable copy containing the
+freshly recovered source files, not the template's old generated files.
+Unresolved fallback sites or manifest mismatches stop staging. The original
+runtime checkout is untouched. A standalone staging command is also available
+for runtimes that need their own toolchain or launch scripts:
+
+```sh
+python -m porttool stage-runtime PROJECT_ID /path/to/new-runtime-workspace
+```
+
+Only attach build code you trust. Staging neither compiles nor runs it; the
+output remains local, and a staged or compiled runtime is not gameplay proof.
