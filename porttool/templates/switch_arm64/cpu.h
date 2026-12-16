@@ -52,9 +52,12 @@ static uint64_t a64_load(A64 *c,uint64_t address,unsigned size) {
     for(unsigned i=0;i<size;i++)v|=(uint64_t)p[i]<<(8*i);
     return v;
 }
+static unsigned char*a64_writable(A64*c,uint64_t address,uint64_t bytes){
+    unsigned char*p=a64_pointer(c,address,bytes);
+    if(bytes&&address<c->text_end){a64_fail(c,"self-modifying executable memory is unsupported");fprintf(stderr,"%s\n",c->error);exit(2);}return p;
+}
 static void a64_store(A64 *c,uint64_t address,unsigned size,uint64_t value) {
-    if(address<c->text_end){a64_fail(c,"self-modifying executable memory is unsupported");fprintf(stderr,"%s\n",c->error);exit(2);}
-    unsigned char *p=a64_pointer(c,address,size);
+    unsigned char *p=a64_writable(c,address,size);
     for(unsigned i=0;i<size;i++)p[i]=(unsigned char)(value>>(8*i));
 }
 static int a64_backedge(A64*c){if(!c->loop_budget){a64_fail(c,"compiled loop exceeded boundary budget");return 0;}c->loop_budget--;return 1;}
@@ -62,7 +65,7 @@ static uint64_t a64_vget(A64*c,unsigned reg,unsigned offset,unsigned bytes){uint
 static void a64_vlane(A64*c,unsigned reg,unsigned offset,unsigned bytes,uint64_t value){for(unsigned i=0;i<bytes;i++)c->v[reg][offset+i]=(unsigned char)(value>>(8*i));}
 static void a64_vscalar(A64*c,unsigned reg,unsigned bytes,uint64_t value){memset(c->v[reg],0,16);for(unsigned i=0;i<bytes;i++)c->v[reg][i]=(unsigned char)(value>>(8*i));}
 static void a64_vload(A64*c,unsigned reg,uint64_t address,unsigned bytes){memset(c->v[reg],0,16);memcpy(c->v[reg],a64_pointer(c,address,bytes),bytes);}
-static void a64_vstore(A64*c,unsigned reg,uint64_t address,unsigned bytes){if(address<c->text_end){a64_fail(c,"executable memory write");fprintf(stderr,"%s\n",c->error);exit(2);}memcpy(a64_pointer(c,address,bytes),c->v[reg],bytes);}
+static void a64_vstore(A64*c,unsigned reg,uint64_t address,unsigned bytes){memcpy(a64_writable(c,address,bytes),c->v[reg],bytes);}
 static void a64_vdup(A64*c,unsigned reg,unsigned total,unsigned lane,uint64_t value){memset(c->v[reg],0,16);for(unsigned i=0;i<total;i++)c->v[reg][i]=(unsigned char)(value>>(8*(i%lane)));}
 static void a64_vlogic(A64*c,unsigned dst,unsigned a,unsigned b,unsigned bytes,unsigned op){
     for(unsigned i=0;i<bytes;i++){unsigned x=c->v[a][i],y=c->v[b][i],d=c->v[dst][i];

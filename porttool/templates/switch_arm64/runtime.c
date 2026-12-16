@@ -87,7 +87,7 @@ static uint64_t format_string(A64*c,uint64_t destination,size_t capacity,uint64_
         memcpy(text+used,out,(size_t)count);used+=(size_t)count;
     }
     text[used]=0;
-    if(destination&&capacity){size_t n=used<capacity-1?used:capacity-1;memcpy(a64_pointer(c,destination,n+1),text,n);a64_store(c,destination+n,1,0);}
+    if(destination&&capacity){size_t n=used<capacity-1?used:capacity-1;memcpy(a64_writable(c,destination,n+1),text,n);a64_store(c,destination+n,1,0);}
     return used;
 }
 
@@ -107,21 +107,21 @@ static void a64_import(A64*c,const char*name){
     else if(API("framebufferEnd")){if(!c->framebuffer){a64_fail(c,"framebufferEnd without framebuffer");return;}c->dirty=1;c->frames++;}
     else if(API("framebufferClose")){/* Keep last pixels available for presentation/evidence. */}
     else if(API("padConfigureInput")){if(x[0]!=1){a64_fail(c,"only one local gamepad is supported");return;}}
-    else if(API("padInitializeWithMask")){memset(a64_pointer(c,x[0],56),0,56);a64_store(c,x[0],1,1);a64_store(c,x[0]+1,1,1);a64_store(c,x[0]+4,4,1);a64_store(c,x[0]+8,4,1);}
+    else if(API("padInitializeWithMask")){memset(a64_writable(c,x[0],56),0,56);a64_store(c,x[0],1,1);a64_store(c,x[0]+1,1,1);a64_store(c,x[0]+4,4,1);a64_store(c,x[0]+8,4,1);}
     else if(API("padUpdate")){uint64_t old=a64_load(c,x[0]+16,8);a64_store(c,x[0]+24,8,old);a64_store(c,x[0]+16,8,c->buttons);}
     else if(API("svcSleepThread")){if((int64_t)x[0]>0){a64_fail(c,"timed sleeps are unsupported");return;}c->yielded=1;}
     else if(API("malloc")||API("_Znwm")||API("_Znam"))result=allocate(c,x[0]);
     else if(API("calloc")){if(x[1]&&x[0]>A64_MEMORY/x[1]){a64_fail(c,"calloc overflow");return;}uint64_t n=x[0]*x[1];result=allocate(c,n);if(result)memset(a64_pointer(c,result,n),0,(size_t)n);}
     else if(API("realloc")){if(!x[0])result=allocate(c,x[1]);else if(!x[1])release(c,x[0]);else {unsigned i;for(i=0;i<c->allocations;i++)if(c->blocks[i].used&&c->blocks[i].address==x[0])break;if(i==c->allocations){a64_fail(c,"invalid realloc");return;}if(c->blocks[i].size>=x[1])result=x[0];else{result=allocate(c,x[1]);if(result)memcpy(a64_pointer(c,result,x[1]),a64_pointer(c,x[0],c->blocks[i].size),(size_t)c->blocks[i].size);release(c,x[0]);}}}
     else if(API("free")||API("_ZdlPv")||API("_ZdaPv")||API("_ZdlPvm")||API("_ZdaPvm"))release(c,x[0]);
-    else if(API("memcpy")||API("memmove")){memmove(a64_pointer(c,x[0],x[2]),a64_pointer(c,x[1],x[2]),(size_t)x[2]);result=x[0];}
-    else if(API("memset")){memset(a64_pointer(c,x[0],x[2]),(int)x[1],(size_t)x[2]);result=x[0];}
+    else if(API("memcpy")||API("memmove")){memmove(a64_writable(c,x[0],x[2]),a64_pointer(c,x[1],x[2]),(size_t)x[2]);result=x[0];}
+    else if(API("memset")){memset(a64_writable(c,x[0],x[2]),(int)x[1],(size_t)x[2]);result=x[0];}
     else if(API("memcmp"))result=(uint64_t)(int64_t)memcmp(a64_pointer(c,x[0],x[2]),a64_pointer(c,x[1],x[2]),(size_t)x[2]);
     else if(API("strlen"))result=strlen(guest_string(c,x[0]));
     else if(API("strcmp"))result=(uint64_t)(int64_t)strcmp(guest_string(c,x[0]),guest_string(c,x[1]));
     else if(API("strncmp"))result=(uint64_t)(int64_t)strncmp(guest_string(c,x[0]),guest_string(c,x[1]),(size_t)x[2]);
-    else if(API("strcpy")||API("strcat")){char*s=guest_string(c,x[1]);size_t n=strlen(s)+1;uint64_t dest=x[0]+(API("strcat")?strlen(guest_string(c,x[0])):0);memmove(a64_pointer(c,dest,n),s,n);result=x[0];}
-    else if(API("strncpy")){strncpy((char*)a64_pointer(c,x[0],x[2]),guest_string(c,x[1]),(size_t)x[2]);result=x[0];}
+    else if(API("strcpy")||API("strcat")){char*s=guest_string(c,x[1]);size_t n=strlen(s)+1;uint64_t dest=x[0]+(API("strcat")?strlen(guest_string(c,x[0])):0);memmove(a64_writable(c,dest,n),s,n);result=x[0];}
+    else if(API("strncpy")){strncpy((char*)a64_writable(c,x[0],x[2]),guest_string(c,x[1]),(size_t)x[2]);result=x[0];}
     else if(API("strchr")||API("strrchr")){char*s=guest_string(c,x[0]);char*p=API("strchr")?strchr(s,(int)x[1]):strrchr(s,(int)x[1]);result=p?x[0]+(uint64_t)(p-s):0;}
     /* Same 64-bit LCG as newlib rand(), independent of host libc. */
     else if(API("srand"))c->rng=(uint32_t)x[0];
@@ -144,7 +144,7 @@ static void a64_import(A64*c,const char*name){
         struct stat s;int ok=stat(path,&s)==0;
 #endif
         if(ok){/* newlib AArch64 stat ABI, checked against the pinned SDK. */
-            memset(a64_pointer(c,x[1],104),0,104);a64_store(c,x[1],2,(uint64_t)s.st_dev);a64_store(c,x[1]+2,2,(uint64_t)s.st_ino);
+            memset(a64_writable(c,x[1],104),0,104);a64_store(c,x[1],2,(uint64_t)s.st_dev);a64_store(c,x[1]+2,2,(uint64_t)s.st_ino);
             a64_store(c,x[1]+4,4,(uint64_t)s.st_mode);a64_store(c,x[1]+8,2,(uint64_t)s.st_nlink);a64_store(c,x[1]+16,8,(uint64_t)s.st_size);
             a64_store(c,x[1]+24,8,(uint64_t)s.st_atime);a64_store(c,x[1]+40,8,(uint64_t)s.st_mtime);a64_store(c,x[1]+56,8,(uint64_t)s.st_ctime);
             a64_store(c,x[1]+72,8,4096);a64_store(c,x[1]+80,8,((uint64_t)s.st_size+511)/512);result=0;}
@@ -168,7 +168,7 @@ static void a64_import(A64*c,const char*name){
     }
     else if(API("fopen")){char path[1024];char*mode=guest_string(c,x[1]);if(!local_path(guest_string(c,x[0]),path,sizeof path)||!(*mode=='r'||*mode=='w'||*mode=='a')||strspn(mode,"rwa+b")!=strlen(mode))result=0;else{for(unsigned i=1;i<32;i++)if(!guest_files[i]){guest_files[i]=fopen(path,mode);result=guest_files[i]?i:0;break;}}}
     else if(API("fclose")){FILE*f=file_handle(x[0]);result=f?(uint64_t)(int64_t)fclose(f):UINT64_MAX;if(x[0]<32)guest_files[x[0]]=NULL;}
-    else if(API("fread")||API("fwrite")){FILE*f=file_handle(x[3]);if(x[2]&&x[1]>A64_MEMORY/x[2]){a64_fail(c,"file IO size overflow");return;}void*p=a64_pointer(c,x[0],x[1]*x[2]);result=!f?0:(API("fread")?fread(p,(size_t)x[1],(size_t)x[2],f):fwrite(p,(size_t)x[1],(size_t)x[2],f));}
+    else if(API("fread")||API("fwrite")){FILE*f=file_handle(x[3]);if(x[2]&&x[1]>A64_MEMORY/x[2]){a64_fail(c,"file IO size overflow");return;}void*p=API("fread")?a64_writable(c,x[0],x[1]*x[2]):a64_pointer(c,x[0],x[1]*x[2]);result=!f?0:(API("fread")?fread(p,(size_t)x[1],(size_t)x[2],f):fwrite(p,(size_t)x[1],(size_t)x[2],f));}
     else if(API("fseek")){FILE*f=file_handle(x[0]);result=f?(uint64_t)(int64_t)fseek(f,(long)(int64_t)x[1],(int)x[2]):UINT64_MAX;}
     else if(API("ftell")){FILE*f=file_handle(x[0]);result=f?(uint64_t)(int64_t)ftell(f):UINT64_MAX;}
     else if(API("fflush")){FILE*f=file_handle(x[0]);result=f?(uint64_t)(int64_t)fflush(f):UINT64_MAX;}

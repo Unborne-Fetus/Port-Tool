@@ -14,22 +14,27 @@ from porttool.projects import Workspace
 from porttool.operations import perform
 
 
-def original_arm64_fixture(directory):
+def original_arm64_fixture(directory,copy_to_text=False):
     """A symbol-bearing ELF and NRO containing our own two-instruction program."""
     elf = bytearray(0x4600)
     elf[:16] = b'\x7fELF\x02\x01\x01' + bytes(9)
     struct.pack_into('<HHIQQQIHHHHHH', elf, 16, 3, 183, 1, 0, 64, 0x4400, 0, 64, 56, 3, 64, 7, 6)
     for i, flags in enumerate((5, 4, 6)):
         struct.pack_into('<IIQQQQQQ', elf, 64+i*56, 1, flags, 0x1000+i*0x1000, i*0x1000, i*0x1000, 0x1000, 0x1000, 0x1000)
-    elf[0x1100:0x1108] = struct.pack('<II', 0x52800540, 0xd65f03c0)  # mov w0,#42; ret
-    strings = b'\0main\0'
+    words=[0x10000000,0x100077e1,0xd2800082,0x9400003d,0xd65f03c0] if copy_to_text else [0x52800540,0xd65f03c0]
+    body=struct.pack('<'+'I'*len(words),*words)
+    elf[0x1100:0x1100+len(body)]=body
+    strings = b'\0main\0memcpy\0' if copy_to_text else b'\0main\0'
     elf[0x4200:0x4200+len(strings)] = strings
-    struct.pack_into('<IBBHQQ', elf, 0x4240+24, 1, 0x12, 0, 1, 0x100, 8)
+    struct.pack_into('<IBBHQQ', elf, 0x4240+24, 1, 0x12, 0, 1, 0x100, len(body))
+    if copy_to_text:
+        struct.pack_into('<IBBHQQ',elf,0x4240+48,6,0x12,0,1,0x200,4)
+        struct.pack_into('<I',elf,0x1200,0xd65f03c0)
     names = b'\0.text\0.rodata\0.data\0.strtab\0.symtab\0.shstrtab\0'
     elf[0x4300:0x4300+len(names)] = names
     sections = [(1,1,6,0,0x1000,0x1000,0,0,4,0), (7,1,2,0x1000,0x2000,0x1000,0,0,4,0),
                 (15,1,3,0x2000,0x3000,0x1000,0,0,8,0), (21,3,0,0,0x4200,len(strings),0,0,1,0),
-                (29,2,0,0,0x4240,48,4,1,8,24), (37,3,0,0,0x4300,len(names),0,0,1,0)]
+                (29,2,0,0,0x4240,72 if copy_to_text else 48,4,1,8,24), (37,3,0,0,0x4300,len(names),0,0,1,0)]
     for i, section in enumerate(sections,1):
         struct.pack_into('<IIQQQQIIQQ', elf, 0x4400+i*64, *section)
     path = directory/'original.elf'
@@ -173,6 +178,18 @@ class ARM64Tests(unittest.TestCase):
             data = bytearray(nro.read_bytes());data[0x100] ^= 1;nro.write_bytes(data)
             with self.assertRaisesRegex(ValueError,'do not match'):
                 recover(nro,elf)
+
+    def test_native_memcpy_abi_cannot_modify_compiled_instructions(self):
+        cc=shutil.which('cc') or shutil.which('clang')
+        if not cc:self.skipTest('Native C compiler unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);nro,elf=original_arm64_fixture(root,copy_to_text=True)
+            r=recover(nro,elf,root/'port')
+            self.assertEqual([i['name'] for i in r['imports']],['memcpy'])
+            result=build(root/'port','headless',cc)
+            run=subprocess.run([result['output'],'--frames','1','--data-dir',str(root/'local')],capture_output=True,text=True)
+            self.assertEqual(run.returncode,2)
+            self.assertIn('self-modifying executable memory is unsupported',run.stderr)
 
 
 if __name__ == "__main__":
