@@ -48,6 +48,7 @@ static void host_present(const unsigned char *pixels,unsigned width,unsigned hei
     HDC dc=GetDC(host_window);host_paint(dc);ReleaseDC(host_window,dc);
 }
 static void host_audio(const void *data,size_t bytes,unsigned rate,unsigned channels) {
+    host_audio_calls++;host_audio_checksum=fingerprint(data,bytes);
     if(!host_wave){WAVEFORMATEX f;memset(&f,0,sizeof f);f.wFormatTag=WAVE_FORMAT_PCM;f.nChannels=channels;f.nSamplesPerSec=rate;f.wBitsPerSample=16;f.nBlockAlign=channels*2;f.nAvgBytesPerSec=rate*f.nBlockAlign;
         if(waveOutOpen(&host_wave,WAVE_MAPPER,&f,0,0,CALLBACK_NULL)!=MMSYSERR_NOERROR)return;host_audio_available=1;}
     unsigned slot=host_audio_slot++%8;WAVEHDR *h=&host_audio_headers[slot];
@@ -56,6 +57,8 @@ static void host_audio(const void *data,size_t bytes,unsigned rate,unsigned chan
     memcpy(host_audio_data[slot],data,bytes);h->lpData=(LPSTR)host_audio_data[slot];h->dwBufferLength=(DWORD)bytes;
     if(waveOutPrepareHeader(host_wave,h,sizeof *h)!=MMSYSERR_NOERROR||waveOutWrite(host_wave,h,sizeof *h)!=MMSYSERR_NOERROR){a64_fail(&machine,"host audio device rejected PCM");return;}host_audio_bytes+=bytes;
 }
+static int host_audio_completed(void){if(!host_wave)return 1;for(unsigned i=0;i<8;i++)if((host_audio_headers[i].dwFlags&WHDR_PREPARED)&&!(host_audio_headers[i].dwFlags&WHDR_DONE))return 0;return 1;}
+static void host_audio_wait(void){while(!host_audio_completed()&&!host_closed){host_poll();Sleep(1);}}
 static void host_wait(void){Sleep(16);}
 static void host_shutdown(void){if(host_wave){waveOutReset(host_wave);for(unsigned i=0;i<8;i++){if(host_audio_headers[i].dwFlags&WHDR_PREPARED)waveOutUnprepareHeader(host_wave,&host_audio_headers[i],sizeof(WAVEHDR));free(host_audio_data[i]);}waveOutClose(host_wave);}free(host_dib);if(host_window)DestroyWindow(host_window);}
 #elif defined(__EMSCRIPTEN__)
@@ -69,14 +72,19 @@ EM_JS(int,host_web_audio,(const void *p,size_t n,unsigned rate,unsigned channels
     for(var c=0;c<channels;c++){var out=b.getChannelData(c);for(var i=0;i<out.length;i++)out[i]=samples[i*channels+c]/32768;}
     var source=ctx.createBufferSource();source.buffer=b;source.connect(ctx.destination);var when=Math.max(ctx.currentTime,Module.portToolAudioEnd||0);source.start(when);Module.portToolAudioEnd=when+b.duration;return 1;
 });
-static void host_audio(const void*p,size_t n,unsigned rate,unsigned channels){if(host_web_audio(p,n,rate,channels)){host_audio_bytes+=n;host_audio_available=1;}}
+static void host_audio(const void*p,size_t n,unsigned rate,unsigned channels){host_audio_calls++;host_audio_checksum=fingerprint(p,n);if(host_web_audio(p,n,rate,channels)){host_audio_bytes+=n;host_audio_available=1;}}
+EM_JS(int,host_web_audio_completed,(),{var ctx=Module.portToolAudio;return !ctx||ctx.state!=='running'||ctx.currentTime>=(Module.portToolAudioEnd||0);});
+static int host_audio_completed(void){return host_web_audio_completed();}
+static void host_audio_wait(void){}
 static void host_wait(void){}
 static void host_shutdown(void){}
 #else
 static int host_init(void){return 1;}
 static uint64_t host_poll(void){return 0;}
 static void host_present(const unsigned char*p,unsigned w,unsigned h){(void)p;(void)w;(void)h;}
-static void host_audio(const void*p,size_t n,unsigned rate,unsigned channels){(void)p;(void)rate;(void)channels;host_audio_bytes+=n;}
+static void host_audio(const void*p,size_t n,unsigned rate,unsigned channels){(void)rate;(void)channels;host_audio_calls++;host_audio_checksum=fingerprint(p,n);host_audio_bytes+=n;}
+static int host_audio_completed(void){return 1;}
+static void host_audio_wait(void){}
 static void host_wait(void){}
 static void host_shutdown(void){}
 #endif

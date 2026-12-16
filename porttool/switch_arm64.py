@@ -251,6 +251,8 @@ def recover(nro_path, elf_path, output=None, entries=()):
     nro = read_nro(nro_path)
     elf = ELF(elf_path)
     # elf2nro writes its container header into the reserved crt0 area only.
+    if elf.at(0,0x10)!=nro['data'][:0x10]:
+        raise ValueError("ELF load bytes do not match this NRO crt0; refusing mismatched symbols")
     for s in elf.segments:
         start = max(s["address"], 0x80)
         end = s["address"] + len(s["data"])
@@ -391,7 +393,7 @@ def build(directory, target="headless", compiler=None):
     if target == "windows":
         command += ["-luser32", "-lgdi32", "-lwinmm"]
     elif target == "web":
-        command += ["--no-entry", "-sNO_EXIT_RUNTIME=1", "-sALLOW_MEMORY_GROWTH=1", "-sSTACK_SIZE=2097152", "-sSTACK_OVERFLOW_CHECK=2", "-sEXPORTED_FUNCTIONS=['_a64_web_start','_a64_web_tick','_a64_web_key','_a64_web_pixels','_a64_web_width','_a64_web_height','_a64_web_save','_a64_web_load','_a64_web_failed','_a64_web_error','_malloc','_free']", "-sEXPORTED_RUNTIME_METHODS=['ccall','FS','HEAPU8']", "-sFORCE_FILESYSTEM=1", "-sENVIRONMENT=web", "-sMODULARIZE=1", "-sEXPORT_NAME=PortToolGame", "-lidbfs.js"]
+        command += ["--no-entry", "-sNO_EXIT_RUNTIME=1", "-sALLOW_MEMORY_GROWTH=1", "-sSTACK_SIZE=2097152", "-sSTACK_OVERFLOW_CHECK=2", "-sEXPORTED_FUNCTIONS=['_a64_web_start','_a64_web_tick','_a64_web_key','_a64_web_pixels','_a64_web_width','_a64_web_height','_a64_web_save','_a64_web_load','_a64_web_failed','_a64_web_error','_a64_web_diagnostics','_malloc','_free']", "-sEXPORTED_RUNTIME_METHODS=['ccall','FS','HEAPU8']", "-sFORCE_FILESYSTEM=1", "-sENVIRONMENT=web", "-sMODULARIZE=1", "-sEXPORT_NAME=PortToolGame", "-lidbfs.js"]
     else:
         command += ["-DA64_HEADLESS=1"]
         if os.name!="nt":command += ["-lm"]

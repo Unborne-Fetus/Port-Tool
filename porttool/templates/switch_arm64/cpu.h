@@ -26,6 +26,8 @@ typedef struct {
     uint32_t width,height,format,linear,dirty,yielded,exited,failed;
     uint32_t allocations,audio_initialized,audio_started,audio_buffers;
     uint32_t running_main,exit_count;
+    uint32_t audio_head,audio_count;
+    uint64_t audio_queue[8];
     uint64_t audio_released;
     A64Allocation blocks[A64_BLOCKS];
     A64ExitAction exit_actions[64];

@@ -61,6 +61,10 @@ def compile_switch(source, sdk, output, compiler="clang", linker="ld.lld"):
         command = [compiler, "--target=aarch64-none-elf", "-march=armv8-a", "-fPIC", "-O2", "-g", "-ffunction-sections", "-fdata-sections", "-fno-vectorize", "-fno-slp-vectorize", "-D__SWITCH__", "-I" + str(sdk / "libnx/include"), "-I"+str(source/"include"), *flags, "-isystem",str(include), "-c", str(path), "-o", str(obj)]
         subprocess.run(command, check=True)
         objects.append(obj)
+    for path in sorted((source/'source').glob('*.s')):
+        obj=output/(path.stem+'.o')
+        subprocess.run([compiler,'--target=aarch64-none-elf','-c',str(path),'-o',str(obj)],check=True)
+        objects.append(obj)
     for path in sorted((source/"data").glob("*")):
         if not path.is_file() or not __import__('re').fullmatch(r'[A-Za-z0-9_.]+',path.name):
             raise ValueError("Proof data must have safe, simple file names")
@@ -69,13 +73,14 @@ def compile_switch(source, sdk, output, compiler="clang", linker="ld.lld"):
         subprocess.run([compiler,"--target=aarch64-none-elf","-c",str(asm),"-o",str(obj)],check=True)
         objects.append(obj)
     elf = output / "homebrew.elf"
-    linker_command = [shutil.which(linker) or linker, "-flavor", "gnu"]
-    if not shutil.which(linker):
-        # Windows SDKs commonly install the universal LLD under its COFF name.
-        universal = shutil.which("lld") or shutil.which("lld-link")
-        if not universal:
-            raise ValueError("Install full LLVM with the LLD ELF linker")
-        linker_command = [universal, "-flavor", "gnu"]
+    candidates=[linker,'ld.lld-20','ld.lld-19','ld.lld-18','ld.lld-17','lld','lld-link']
+    if os.environ.get('EMSDK'):
+        candidates.append(str(Path(os.environ['EMSDK'])/'upstream/bin'/('lld.exe' if os.name=='nt' else 'lld')))
+    universal=next((shutil.which(name) for name in candidates if shutil.which(name)),None)
+    if not universal:
+        raise ValueError("Install full LLVM with the LLD ELF linker")
+    # Resolve the executable's full filename, including .exe on Windows.
+    linker_command=[universal,'-flavor','gnu']
     libraries=([lib/"libstdc++.a"] if cxx else [])+[sdk/"libnx/lib/libnx.a",lib/"libc.a",lib/"libm.a",lib/"libsysbase.a",gcc/"libgcc.a"]
     command = [*linker_command, "-m", "aarch64elf", "-pie", "--no-dynamic-linker", "--gc-sections", "--no-undefined", "-z", "text", "--build-id=sha1", "-u", "_start", "-u", "main", "-T", str(linker_script), str(gcc / "crti.o"), str(gcc / "crtbegin.o"), *map(str, objects), "--start-group", *map(str,libraries), "--end-group", str(gcc / "crtend.o"), str(gcc / "crtn.o"), "-o", str(elf)]
     subprocess.run(command, check=True)

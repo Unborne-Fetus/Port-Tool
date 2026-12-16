@@ -103,7 +103,7 @@ static void a64_import(A64*c,const char*name){
     else if(API("padConfigureInput")){if(x[0]!=1){a64_fail(c,"only one local gamepad is supported");return;}}
     else if(API("padInitializeWithMask")){memset(a64_pointer(c,x[0],56),0,56);a64_store(c,x[0],1,1);a64_store(c,x[0]+1,1,1);a64_store(c,x[0]+4,4,1);a64_store(c,x[0]+8,4,1);}
     else if(API("padUpdate")){uint64_t old=a64_load(c,x[0]+16,8);a64_store(c,x[0]+24,8,old);a64_store(c,x[0]+16,8,c->buttons);}
-    else if(API("svcSleepThread")){c->yielded=1;}
+    else if(API("svcSleepThread")){if((int64_t)x[0]>0){a64_fail(c,"timed sleeps are unsupported");return;}c->yielded=1;}
     else if(API("malloc")||API("_Znwm")||API("_Znam"))result=allocate(c,x[0]);
     else if(API("calloc")){if(x[1]&&x[0]>A64_MEMORY/x[1]){a64_fail(c,"calloc overflow");return;}uint64_t n=x[0]*x[1];result=allocate(c,n);if(result)memset(a64_pointer(c,result,n),0,(size_t)n);}
     else if(API("realloc")){if(!x[0])result=allocate(c,x[1]);else if(!x[1])release(c,x[0]);else {unsigned i;for(i=0;i<c->allocations;i++)if(c->blocks[i].used&&c->blocks[i].address==x[0])break;if(i==c->allocations){a64_fail(c,"invalid realloc");return;}if(c->blocks[i].size>=x[1])result=x[0];else{result=allocate(c,x[1]);if(result)memcpy(a64_pointer(c,result,x[1]),a64_pointer(c,x[0],c->blocks[i].size),(size_t)c->blocks[i].size);release(c,x[0]);}}}
@@ -151,8 +151,15 @@ static void a64_import(A64*c,const char*name){
     else if(API("audoutStopAudioOut"))c->audio_started=0;
     else if(API("audoutGetSampleRate"))result=48000;
     else if(API("audoutGetChannelCount"))result=2;
-    else if(API("audoutAppendAudioOutBuffer")){uint64_t data=a64_load(c,x[0]+8,8),capacity=a64_load(c,x[0]+16,8),size=a64_load(c,x[0]+24,8),off=a64_load(c,x[0]+32,8);if(!c->audio_initialized||size>capacity||off>capacity-size||size>1024*1024||size%4){a64_fail(c,"invalid PCM audio buffer");return;}host_audio(a64_pointer(c,data+off,size),(size_t)size,48000,2);c->audio_buffers++;c->audio_released=x[0];}
-    else if(API("audoutGetReleasedAudioOutBuffer")||API("audoutWaitPlayFinish")){a64_store(c,x[0],8,c->audio_released);a64_store(c,x[1],4,c->audio_released?1:0);c->audio_released=0;}
+    else if(API("audoutAppendAudioOutBuffer")){uint64_t data=a64_load(c,x[0]+8,8),capacity=a64_load(c,x[0]+16,8),size=a64_load(c,x[0]+24,8),off=a64_load(c,x[0]+32,8);if(!c->audio_initialized||!c->audio_started||size>capacity||off>capacity-size||size>1024*1024||size%4||c->audio_count==8){a64_fail(c,"invalid/unsupported PCM audio buffer or full queue");return;}for(unsigned i=0;i<c->audio_count;i++)if(c->audio_queue[(c->audio_head+i)%8]==x[0]){a64_fail(c,"audio buffer submitted twice before release");return;}host_audio(a64_pointer(c,data+off,size),(size_t)size,48000,2);c->audio_buffers++;c->audio_queue[(c->audio_head+c->audio_count++)%8]=x[0];}
+    else if(API("audoutGetReleasedAudioOutBuffer")||API("audoutWaitPlayFinish")){
+        if(API("audoutWaitPlayFinish")&&c->audio_count&&!host_audio_completed()&&x[2]){
+            if(x[2]!=UINT64_MAX){a64_fail(c,"finite audio wait timeouts are unsupported");return;}
+            host_audio_wait();if(!host_audio_completed()&&!host_closed){c->yielded=1;return;}
+        }
+        unsigned ready=c->audio_count&&host_audio_completed();a64_store(c,x[0],8,ready?c->audio_queue[c->audio_head]:0);a64_store(c,x[1],4,ready?1:0);
+        if(ready){c->audio_head=(c->audio_head+1)%8;c->audio_count--;}
+    }
     else if(API("fopen")){char path[1024];char*mode=guest_string(c,x[1]);if(!local_path(guest_string(c,x[0]),path,sizeof path)||!(*mode=='r'||*mode=='w'||*mode=='a')||strspn(mode,"rwa+b")!=strlen(mode))result=0;else{for(unsigned i=1;i<32;i++)if(!guest_files[i]){guest_files[i]=fopen(path,mode);result=guest_files[i]?i:0;break;}}}
     else if(API("fclose")){FILE*f=file_handle(x[0]);result=f?(uint64_t)(int64_t)fclose(f):UINT64_MAX;if(x[0]<32)guest_files[x[0]]=NULL;}
     else if(API("fread")||API("fwrite")){FILE*f=file_handle(x[3]);if(x[2]&&x[1]>A64_MEMORY/x[2]){a64_fail(c,"file IO size overflow");return;}void*p=a64_pointer(c,x[0],x[1]*x[2]);result=!f?0:(API("fread")?fread(p,(size_t)x[1],(size_t)x[2],f):fwrite(p,(size_t)x[1],(size_t)x[2],f));}
@@ -169,12 +176,13 @@ static void a64_import(A64*c,const char*name){
 typedef struct {char magic[8];uint32_t version,context_size,image,low_size,stack_size,checksum;} SaveHeader;
 static int snapshot(int load){
     A64*c=&machine;for(unsigned i=1;i<32;i++)if(guest_files[i]){fprintf(stderr,"Save state requires closed guest files\n");return 0;}
-    if(c->audio_started){fprintf(stderr,"Save state during active audio is unsupported\n");return 0;}
+    if(!load&&(c->exited||c->failed))return 0;
+    if(c->audio_started||c->audio_count){fprintf(stderr,"Save state during active audio is unsupported\n");return 0;}
     char path[1024],temp[1024];if(!local_path("state.bin",path,sizeof path)||!local_path("state.tmp",temp,sizeof temp))return 0;
     const unsigned stack=1024*1024;SaveHeader h;memset(&h,0,sizeof h);memcpy(h.magic,"PTA64SV",7);h.version=1;h.context_size=sizeof(A64);h.image=fingerprint(a64_image,sizeof a64_image);h.low_size=(uint32_t)(c->heap-c->base);h.stack_size=stack;
     if(load){FILE*f=fopen(path,"rb");if(!f)return 0;SaveHeader got;A64 saved;int ok=fread(&got,1,sizeof got,f)==sizeof got&&memcmp(got.magic,h.magic,8)==0&&got.version==1&&got.context_size==sizeof saved&&got.image==h.image&&got.low_size>=A64_IMAGE_END&&got.low_size<A64_MEMORY-stack&&got.stack_size==stack;
         unsigned char*memory=ok?calloc(1,A64_MEMORY):NULL;ok=ok&&memory&&fread(&saved,1,sizeof saved,f)==sizeof saved;
-        ok=ok&&saved.mem==NULL&&saved.base==A64_BASE&&saved.heap==A64_BASE+got.low_size&&saved.allocations<=A64_BLOCKS&&saved.sp>=A64_BASE+A64_MEMORY-stack&&saved.sp<=A64_BASE+A64_MEMORY&&saved.width<=1920&&saved.height<=1080&&!saved.audio_started;
+        ok=ok&&saved.mem==NULL&&saved.base==A64_BASE&&saved.text_end==A64_BASE+A64_TEXT_SIZE&&saved.heap==A64_BASE+got.low_size&&saved.allocations<=A64_BLOCKS&&saved.exit_count<=64&&saved.sp>=A64_BASE+A64_MEMORY-stack&&saved.sp<=A64_BASE+A64_MEMORY&&saved.width<=1920&&saved.height<=1080&&!saved.audio_started&&!saved.audio_count&&saved.audio_head<8;
         if(ok)ok=fread(memory,1,got.low_size,f)==got.low_size&&fread(memory+A64_MEMORY-stack,1,stack,f)==stack&&fgetc(f)==EOF;
         if(ok){uint32_t hash=fingerprint(&saved,sizeof saved)^fingerprint(memory,got.low_size)^fingerprint(memory+A64_MEMORY-stack,stack);ok=hash==got.checksum;
             for(unsigned i=0;i<saved.allocations&&ok;i++)ok=saved.blocks[i].address>=A64_BASE&&saved.blocks[i].address<saved.heap&&saved.blocks[i].size<=saved.heap-saved.blocks[i].address;
@@ -242,6 +250,7 @@ EMSCRIPTEN_KEEPALIVE int a64_web_save(void){return snapshot(0);}
 EMSCRIPTEN_KEEPALIVE int a64_web_load(void){return snapshot(1);}
 EMSCRIPTEN_KEEPALIVE int a64_web_failed(void){return machine.failed;}
 EMSCRIPTEN_KEEPALIVE const char*a64_web_error(void){return machine.error;}
+EMSCRIPTEN_KEEPALIVE const char*a64_web_diagnostics(void){static char data[512];snprintf(data,sizeof data,"{\"failed\":%s,\"audio_buffers\":%u,\"audio_calls\":%u,\"audio_checksum\":%u,\"audio_bytes\":%u,\"audio_device\":%s}",machine.failed?"true":"false",machine.audio_buffers,host_audio_calls,host_audio_checksum,(unsigned)host_audio_bytes,host_audio_available?"true":"false");return data;}
 #else
 int main(int argc,char**argv){
     const char*script=NULL,*trace=NULL,*capture=NULL;
@@ -267,13 +276,13 @@ int main(int argc,char**argv){
     while(game_tick())if(!fast_mode)host_wait();
     if(capture&&machine.framebuffer){FILE*f=fopen(capture,"wb");if(!f){perror(capture);return 2;}fwrite(a64_pointer(&machine,machine.framebuffer,(uint64_t)machine.width*machine.height*4),4,(size_t)machine.width*machine.height,f);fclose(f);}
     if(trace_file)fclose(trace_file);
-    printf("{\"status\":\"%s\",\"ticks\":%llu,\"frames\":%llu,\"window\":%s,\"presented\":%u,\"keyboard_events\":%u,\"audio_buffers\":%u,\"audio_bytes\":%llu,\"audio_device\":%s,\"saves_written\":%u,\"saves_loaded\":%u}\n",machine.failed?"failed":"exited",(unsigned long long)machine.ticks,(unsigned long long)machine.frames,
+    printf("{\"status\":\"%s\",\"ticks\":%llu,\"frames\":%llu,\"window\":%s,\"presented\":%u,\"keyboard_events\":%u,\"audio_buffers\":%u,\"audio_calls\":%u,\"audio_checksum\":%u,\"audio_bytes\":%llu,\"audio_device\":%s,\"saves_written\":%u,\"saves_loaded\":%u}\n",machine.failed?"failed":"exited",(unsigned long long)machine.ticks,(unsigned long long)machine.frames,
 #if defined(_WIN32) && !defined(A64_HEADLESS)
     "true",
 #else
     "false",
 #endif
-    host_presented,host_keyboard_events,machine.audio_buffers,(unsigned long long)host_audio_bytes,host_audio_available?"true":"false",saves_written,saves_loaded);
+    host_presented,host_keyboard_events,machine.audio_buffers,host_audio_calls,host_audio_checksum,(unsigned long long)host_audio_bytes,host_audio_available?"true":"false",saves_written,saves_loaded);
     if(machine.failed)fprintf(stderr,"%s\n",machine.error);host_shutdown();for(unsigned i=1;i<32;i++)if(guest_files[i])fclose(guest_files[i]);free(machine.mem);return machine.failed?2:0;
 }
 #endif

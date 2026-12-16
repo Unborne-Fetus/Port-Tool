@@ -11,6 +11,8 @@ on:
       - 'scripts/switch_sdk.py'
       - 'scripts/verify_switch_homebrew.py'
       - 'scripts/verify_switch_web.py'
+      - 'scripts/verify_switch_pcm.py'
+      - 'tests/switch_pcm.s'
 permissions:
   contents: read
 concurrency:
@@ -35,6 +37,10 @@ jobs:
         shell: pwsh
         run: |
           python scripts/verify_switch_homebrew.py --target windows --title 2048 --scratch "$env:RUNNER_TEMP/switch-local-second" --sdk "$env:RUNNER_TEMP/switch-local/sdk" --receipt switch-proof/windows-2048.json
+      - name: Probe the PCM ABI without claiming game audio
+        shell: pwsh
+        run: |
+          python scripts/verify_switch_pcm.py --target windows --scratch "$env:RUNNER_TEMP/switch-local-pcm" --sdk "$env:RUNNER_TEMP/switch-local/sdk" --receipt switch-proof/windows-pcm.json
       - name: Publish metadata only
         if: always()
         uses: actions/upload-artifact@v4
@@ -48,6 +54,7 @@ jobs:
         run: |
           Remove-Item -Recurse -Force "$env:RUNNER_TEMP/switch-local" -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force "$env:RUNNER_TEMP/switch-local-second" -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force "$env:RUNNER_TEMP/switch-local-pcm" -ErrorAction SilentlyContinue
   browser-after-windows:
     needs: windows-first
     runs-on: ubuntu-latest
@@ -71,6 +78,7 @@ jobs:
           python scripts/verify_switch_web.py "$RUNNER_TEMP/switch-web/snake/port" --title snake --profile "$RUNNER_TEMP/switch-web/snake-profile" --receipt switch-proof/web-snake.json
           python -m porttool build-switch "$RUNNER_TEMP/switch-web/2048/port" --target web
           python scripts/verify_switch_web.py "$RUNNER_TEMP/switch-web/2048/port" --title 2048 --profile "$RUNNER_TEMP/switch-web/2048-profile" --receipt switch-proof/web-2048.json
+          python scripts/verify_switch_pcm.py --target web --scratch "$RUNNER_TEMP/switch-web/pcm" --sdk "$RUNNER_TEMP/switch-web/sdk" --receipt switch-proof/web-pcm.json
       - name: Publish browser verification metadata only
         if: always()
         uses: actions/upload-artifact@v4

@@ -116,6 +116,17 @@ class ARM64Tests(unittest.TestCase):
         source='#include "cpu.h"\n'+code+'\nint main(void){A64 c={0};c.x[1]=UINT64_MAX;c.x[2]=1;c.x[30]=123;compiled(&c);printf("%u",c.nzcv);}'
         self.assertEqual(self.compile_run(source),'6')
 
+    def test_stack_register_width_and_vector_lane_preservation(self):
+        words=[0xeb2063ff,0x4e181c20,0x4e183c02,0xd65f03c0]
+        code,*_=emit_function('compiled',list(decoder().disasm(struct.pack('<4I',*words),0)))
+        source='#include "cpu.h"\n'+code+'\nint main(void){A64 c={0};c.sp=1ull<<40;c.x[1]=0x1122334455667788ull;c.x[30]=123;memset(c.v[0],0xaa,16);compiled(&c);printf("%u %llu %u %u %u",c.nzcv,(unsigned long long)c.x[2],c.v[0][0],c.v[0][8],c.v[0][15]);}'
+        self.assertEqual(self.compile_run(source),f'2 {0x1122334455667788} 170 136 17')
+
+    def test_architectural_trap_has_no_dynamic_fallback(self):
+        code,*_=emit_function('compiled',list(decoder().disasm(struct.pack('<I',0xd4200000),0)))
+        source='#include "cpu.h"\n'+code+'\nint main(void){A64 c={0};compiled(&c);printf("%u %u",c.failed,c.exited);}'
+        self.assertEqual(self.compile_run(source),'1 1')
+
     def test_nro_bounds_and_architecture_selection(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "input.nro"
