@@ -196,6 +196,14 @@ these previous builds, dependency caches and CMake state while preserving
 ordinary nested source folders. It never alters the template.
 
 
+### Recheck previously built files
+
+Run `python -m porttool verify-build PROJECT_ID` to check the latest local build
+against its recorded artifact sizes and SHA-256 digests. Pass `--build-id ID`
+to check an older build. The check catches missing or changed output after a
+move or interrupted session, does not run any executable, and does not mark
+a game as gameplay-tested.
+
 ### Local Z80 arcade chip maps
 
 Use `python -m porttool assemble-z80 set.zip reviewed-layout.json new-output-dir`

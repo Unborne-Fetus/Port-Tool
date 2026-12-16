@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from .analysis import capabilities
 from .projects import Workspace
-from .operations import perform, run_task
+from .operations import perform, run_task, verify_build
 from .formats import extract_member
 from .runtime import stage_runtime
 from .arcade import assemble_z80
@@ -33,6 +33,7 @@ def main(argv=None):
         p=commands.add_parser(name);p.add_argument("project_id")
     p=commands.add_parser("handoff");p.add_argument("project_id");p.add_argument("--issue",type=Path);p.add_argument("--output",type=Path)
     p=commands.add_parser("build");p.add_argument("project_id");p.add_argument("--target",choices=["native","web","cpu"],default="native")
+    p=commands.add_parser("verify-build");p.add_argument("project_id");p.add_argument("--build-id")
     p=commands.add_parser("stage-runtime");p.add_argument("project_id");p.add_argument("output",type=Path)
     p=commands.add_parser("configure");p.add_argument("project_id");p.add_argument("file",type=Path)
     p=commands.add_parser("run-task");p.add_argument("project_id");p.add_argument("task",type=Path)
@@ -65,6 +66,7 @@ def main(argv=None):
                 if args.command=="configure":
                     project.configure(json.loads(args.file.read_text(encoding="utf-8")));result={"configured":True}
                 elif args.command=="report":result=project.report()
+                elif args.command=="verify-build":result=verify_build(project,args.build_id)
                 elif args.command=="stage-runtime":
                     runtime=project.settings().get("runtime",{})
                     if not runtime.get("source_dir"):

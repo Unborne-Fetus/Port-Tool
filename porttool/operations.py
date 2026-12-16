@@ -234,6 +234,37 @@ def build(project, options, log):
     write_json(stage/"result.json",record);report["builds"].append(record);project.save(report);return record
 
 
+def verify_build(project, build_id=None):
+    """Verify local files against an existing build receipt, without running them."""
+    builds=project.report().get("builds",[])
+    record=next((item for item in reversed(builds)
+                 if build_id is None or item["id"]==build_id),None)
+    if record is None:
+        raise ValueError("No matching build receipt. Build this project first.")
+    identifier=record["id"]
+    if not re.fullmatch(r"(native|web|cpu)-[a-f0-9]{10}",identifier):
+        raise ValueError("Invalid build receipt identifier")
+    prefix=safe_member(f"builds/{identifier}/output")
+    artifacts=record["artifacts"]
+    if not artifacts:
+        raise ValueError("The build receipt lists no output files")
+    for artifact in artifacts:
+        relative=safe_member(artifact["path"])
+        if relative==prefix or not relative.is_relative_to(prefix):
+            raise ValueError("A build receipt points outside its own output directory")
+        path=project.root
+        for part in relative.parts:
+            path=path/part
+            if path.is_symlink():
+                raise ValueError(f"Build output is linked instead of local: {relative}")
+        if not path.is_file():
+            raise ValueError(f"Build output is missing: {relative}")
+        if path.stat().st_size!=artifact["size"] or sha256(path)!=artifact["sha256"]:
+            raise ValueError(f"Build output changed since compilation: {relative}")
+    return {"id":identifier,"target":record["target"],"state":"artifacts_verified",
+            "artifact_count":len(artifacts),"gameplay_verified":False}
+
+
 def export_assets(project, options, log):
     source,_=verify_source(project);report=project.report();assets=report["image"].get("assets",[])
     if report["image"]["format"]!="gamecube-disc": raise ValueError("Direct asset extraction currently requires an uncompressed GameCube disc; executable sections remain available in the code map")

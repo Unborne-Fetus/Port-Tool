@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from porttool.projects import Workspace
@@ -79,6 +80,27 @@ class RecoveryTests(unittest.TestCase):
             p.configure({"runtime":settings})
             with self.assertRaisesRegex(RuntimeError,"declared output artifact is missing"):perform(p,"build",{"target":"native"})
             self.assertEqual(len(p.report()["builds"]),1)
+            from porttool.operations import verify_build
+            verified=verify_build(p)
+            self.assertEqual(verified["id"],out["id"])
+            self.assertEqual(verified["artifact_count"],1)
+            self.assertFalse(verified["gameplay_verified"])
+            cli=subprocess.run([sys.executable,"-m","porttool","--workspace",str(p.root.parent),
+                                "verify-build",p.root.name,"--build-id",out["id"]],
+                               check=True,capture_output=True,text=True)
+            self.assertEqual(json.loads(cli.stdout),verified)
+
+            with self.assertRaisesRegex(ValueError, "No matching build"):
+                verify_build(p,"native-0000000000")
+            binary=p.root/out["artifacts"][0]["path"]
+            payload=binary.read_bytes()
+            binary.write_bytes(bytes([payload[0]^1])+payload[1:])
+            with self.assertRaisesRegex(ValueError,"changed since compilation"):
+                verify_build(p,out["id"])
+            binary.unlink()
+            with self.assertRaisesRegex(ValueError,"output is missing"):
+                verify_build(p)
+
 
     @unittest.skipUnless(EMCMAKE and shutil.which("cmake") and shutil.which("node"),"Activated Emscripten SDK, Node and CMake are required")
     def test_attached_web_runtime_builds_real_wasm_and_executes(self):
