@@ -5,6 +5,10 @@
 #include <errno.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <ctype.h>
+#ifndef A64_BUILD_ID
+#error Build this local port with Port Tool build-switch to bind save states to its sources.
+#endif
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -49,6 +53,8 @@ static int local_path(const char *guest,char *path,size_t capacity){
     for(const char*p=guest;;p++){
         if(*p=='\\'||*p==':'||(unsigned char)*p<32&&*p)return 0;
         if(*p=='/'||!*p){size_t n=(size_t)(p-part);if(!n||n>120||(n==1&&part[0]=='.')||(n==2&&part[0]=='.'&&part[1]=='.')||part[n-1]=='.'||part[n-1]==' ')return 0;
+            char device[16];size_t d=0;while(d<n&&part[d]!='.'&&d<15){device[d]=(char)toupper((unsigned char)part[d]);d++;}device[d]=0;
+            if(!strcmp(device,"CON")||!strcmp(device,"PRN")||!strcmp(device,"AUX")||!strcmp(device,"NUL")||!strcmp(device,"CONIN$")||!strcmp(device,"CONOUT$")||d==4&&(!strncmp(device,"COM",3)||!strncmp(device,"LPT",3))&&device[3]>='1'&&device[3]<='9')return 0;
             memcpy(path+used,part,n);used+=n;path[used]=0;
 #if defined(_WIN32)
             DWORD attr=GetFileAttributesA(path);if(attr!=INVALID_FILE_ATTRIBUTES&&(attr&FILE_ATTRIBUTE_REPARSE_POINT))return 0;
@@ -173,16 +179,16 @@ static void a64_import(A64*c,const char*name){
 #undef API
 }
 
-typedef struct {char magic[8];uint32_t version,context_size,image,low_size,stack_size,checksum;} SaveHeader;
+typedef struct {char magic[8],build_id[65];uint32_t version,context_size,image,low_size,stack_size,checksum;} SaveHeader;
 static int snapshot(int load){
     A64*c=&machine;for(unsigned i=1;i<32;i++)if(guest_files[i]){fprintf(stderr,"Save state requires closed guest files\n");return 0;}
     if(!load&&(c->exited||c->failed))return 0;
     if(c->audio_started||c->audio_count){fprintf(stderr,"Save state during active audio is unsupported\n");return 0;}
     char path[1024],temp[1024];if(!local_path("state.bin",path,sizeof path)||!local_path("state.tmp",temp,sizeof temp))return 0;
-    const unsigned stack=1024*1024;SaveHeader h;memset(&h,0,sizeof h);memcpy(h.magic,"PTA64SV",7);h.version=1;h.context_size=sizeof(A64);h.image=fingerprint(a64_image,sizeof a64_image);h.low_size=(uint32_t)(c->heap-c->base);h.stack_size=stack;
-    if(load){FILE*f=fopen(path,"rb");if(!f)return 0;SaveHeader got;A64 saved;int ok=fread(&got,1,sizeof got,f)==sizeof got&&memcmp(got.magic,h.magic,8)==0&&got.version==1&&got.context_size==sizeof saved&&got.image==h.image&&got.low_size>=A64_IMAGE_END&&got.low_size<A64_MEMORY-stack&&got.stack_size==stack;
+    const unsigned stack=1024*1024;SaveHeader h;memset(&h,0,sizeof h);memcpy(h.magic,"PTA64SV",7);snprintf(h.build_id,sizeof h.build_id,"%s",A64_BUILD_ID);h.version=2;h.context_size=sizeof(A64);h.image=fingerprint(a64_image,sizeof a64_image);h.low_size=(uint32_t)(c->heap-c->base);h.stack_size=stack;
+    if(load){FILE*f=fopen(path,"rb");if(!f)return 0;SaveHeader got;A64 saved;int ok=fread(&got,1,sizeof got,f)==sizeof got&&memcmp(got.magic,h.magic,8)==0&&memcmp(got.build_id,h.build_id,sizeof h.build_id)==0&&got.version==2&&got.context_size==sizeof saved&&got.image==h.image&&got.low_size>=A64_IMAGE_END&&got.low_size<A64_MEMORY-stack&&got.stack_size==stack;
         unsigned char*memory=ok?calloc(1,A64_MEMORY):NULL;ok=ok&&memory&&fread(&saved,1,sizeof saved,f)==sizeof saved;
-        ok=ok&&saved.mem==NULL&&saved.base==A64_BASE&&saved.text_end==A64_BASE+A64_TEXT_SIZE&&saved.heap==A64_BASE+got.low_size&&saved.allocations<=A64_BLOCKS&&saved.exit_count<=64&&saved.sp>=A64_BASE+A64_MEMORY-stack&&saved.sp<=A64_BASE+A64_MEMORY&&saved.width<=1920&&saved.height<=1080&&!saved.audio_started&&!saved.audio_count&&saved.audio_head<8;
+        ok=ok&&saved.mem==NULL&&saved.base==A64_BASE&&saved.text_end==A64_BASE+A64_TEXT_SIZE&&saved.heap==A64_BASE+got.low_size&&saved.allocations<=A64_BLOCKS&&saved.exit_count<=64&&saved.running_main==1&&!saved.failed&&!saved.exited&&memchr(saved.error,0,sizeof saved.error)&&saved.sp>=A64_BASE+A64_MEMORY-stack&&saved.sp<=A64_BASE+A64_MEMORY&&saved.width<=1920&&saved.height<=1080&&!saved.audio_started&&!saved.audio_count&&saved.audio_head<8;
         if(ok)ok=fread(memory,1,got.low_size,f)==got.low_size&&fread(memory+A64_MEMORY-stack,1,stack,f)==stack&&fgetc(f)==EOF;
         if(ok){uint32_t hash=fingerprint(&saved,sizeof saved)^fingerprint(memory,got.low_size)^fingerprint(memory+A64_MEMORY-stack,stack);ok=hash==got.checksum;
             for(unsigned i=0;i<saved.allocations&&ok;i++)ok=saved.blocks[i].address>=A64_BASE&&saved.blocks[i].address<saved.heap&&saved.blocks[i].size<=saved.heap-saved.blocks[i].address;

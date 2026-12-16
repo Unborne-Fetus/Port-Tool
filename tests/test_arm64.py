@@ -156,6 +156,12 @@ class ARM64Tests(unittest.TestCase):
             self.assertFalse(compiled['launched'])
             run = subprocess.run([compiled['output'], '--frames', '3', '--data-dir', str(root/'saves')], capture_output=True, text=True, check=True)
             self.assertEqual(json.loads(run.stdout)['frames'], 0)
+            original=Path(compiled['output']).read_bytes()
+            from unittest.mock import patch
+            with patch('porttool.switch_arm64.subprocess.run',return_value=subprocess.CompletedProcess([],0)):
+                with self.assertRaisesRegex(RuntimeError,'fresh output'):
+                    build(root/'port','headless',cc)
+            self.assertEqual(Path(compiled['output']).read_bytes(),original)
             project = Workspace(root/'work').create(nro)
             project.configure({'symbols_file':str(elf)})
             recovery = perform(project,'recover')

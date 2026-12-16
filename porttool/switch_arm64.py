@@ -10,10 +10,13 @@ from collections import Counter
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import struct
 import subprocess
+import tempfile
+import sys
 from capstone import arm64 as A
 
 from .arm64 import decoder, emit_function, UnsupportedARM64
@@ -389,7 +392,7 @@ def build(directory, target="headless", compiler=None):
         raise ValueError("Unknown Switch build target")
     executable = "game.exe" if target == "windows" else ("game.js" if target == "web" else "game")
     cc = compiler or ("emcc" if target == "web" else ("clang" if os.name == "nt" else "cc"))
-    command = [cc, "-std=c11", "-O2", "runtime.c", "-o", executable]
+    command = [cc, "-std=c11", "-O2", "-ffp-contract=off", "runtime.c", "-o", executable]
     if target == "windows":
         command += ["-luser32", "-lgdi32", "-lwinmm"]
     elif target == "web":
@@ -397,10 +400,34 @@ def build(directory, target="headless", compiler=None):
     else:
         command += ["-DA64_HEADLESS=1"]
         if os.name!="nt":command += ["-lm"]
-    subprocess.run(command, cwd=directory, check=True)
+    # Compile to fresh files. A successful no-op compiler must not validate a
+    # stale executable from an earlier build, and failed rebuilds keep that file.
+    source_hashes={}
+    for path in sorted(directory.rglob('*')):
+        if path.is_file() and path.suffix.lower() in ('.c','.h','.inc','.inl','.hpp') and not any(p.startswith('.') for p in path.relative_to(directory).parts):
+            source_hashes[path.relative_to(directory).as_posix()]=hashlib.sha256(path.read_bytes()).hexdigest()
+    build_id=hashlib.sha256(json.dumps(dict(sources=source_hashes,command=command,target=target,platform=sys.platform,machine=platform.machine()),sort_keys=True).encode()).hexdigest()
+    command.append('-DA64_BUILD_ID="'+build_id+'"')
+    logical_command=list(command)
+    with tempfile.TemporaryDirectory(prefix='.porttool-build-',dir=directory) as temporary:
+        stage=Path(temporary);command[command.index('-o')+1]=str(stage/executable)
+        try:
+            subprocess.run(command, cwd=directory, check=True)
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError(f'Switch {target} compiler failed with exit code {error.returncode}') from None
+        names=['game.js','game.wasm'] if target=='web' else [executable]
+        for name in names:
+            path=stage/name
+            if not path.is_file() or path.is_symlink() or not path.stat().st_size:
+                raise RuntimeError('Compiler did not produce the expected fresh output: '+name)
+        if target=='web' and (stage/'game.wasm').read_bytes()[:4]!=b'\0asm':
+            raise RuntimeError('Compiler output is not WebAssembly')
+        if target=='windows' and (stage/executable).read_bytes()[:2]!=b'MZ':
+            raise RuntimeError('Compiler output is not a Windows executable')
+        for name in names:os.replace(stage/name,directory/name)
     report = json.loads((directory / "recovery.local.json").read_text(encoding="utf-8"))
     if target=="web":
         (directory/"build-id.js").write_text('window.PORTTOOL_BUILD_ID='+json.dumps(report['input_sha256'])+';\n',encoding='utf-8')
-    report.update(status="compiled", compiled=True, target=target, executable=executable, build_command=command)
+    report.update(status="compiled", compiled=True, target=target, executable=executable, build_command=logical_command,build_id=build_id,source_hashes=source_hashes)
     (directory / f"build-{target}.local.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return dict(output=str(directory / executable), status="compiled", launched=False, gameplay_tested=False)
