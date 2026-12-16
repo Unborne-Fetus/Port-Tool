@@ -13,9 +13,13 @@ typedef struct {
     uint16_t pc, sp, ix, iy, wz;
     uint8_t a, f, b, c, d, e, h, l, interrupt_mode, iff;
     uint8_t a_alt, f_alt, b_alt, c_alt, d_alt, e_alt, h_alt, l_alt;
-    uint8_t ei_delay, halted, q_mask;
+    uint8_t ei_delay, halted, q_mask, r;
     uint64_t cycles;
 } PortToolZ80;
+/* Hosts call this for idle HALT fetches they schedule outside the C core. */
+static inline void porttool_z80_m1(PortToolZ80 *s, unsigned fetches) {
+    s->r=(uint8_t)((s->r&0x80)|((s->r+fetches)&0x7f));
+}
 typedef uint8_t (*PortToolZ80Read)(void *, uint16_t);
 typedef void (*PortToolZ80Write)(void *, uint16_t, uint8_t);
 enum { PORTTOOL_Z80_UNSUPPORTED = 1, PORTTOOL_Z80_BUDGET = 2,
@@ -129,6 +133,7 @@ static inline void porttool_z80_cb_test(PortToolZ80 *s,uint8_t v,unsigned bit) {
 int porttool_z80_interrupt(PortToolZ80 *s, unsigned nmi, void *bus, PortToolZ80Write write8) {
     if (!nmi && (!(s->iff & 1) || s->ei_delay)) return 0;
     if (!nmi && s->interrupt_mode != 1) return -1;
+    porttool_z80_m1(s,1);
     porttool_z80_push(s,bus,write8,s->pc);
     s->halted=0;
     if (nmi) {
@@ -464,6 +469,20 @@ def _body(pc, data):
                     f" s->cycles += 21; s->pc = 0x{pc:04x};}} "
                     f"else {{s->cycles += 16; s->pc = 0x{fall:04x};}} break;")
         return commit(f"(void){perform};",16)
+    if op==0xED and data[1]==0x4F:  # LD R,A; writing R replaces the fetched value.
+        return commit("s->r=s->a;",9)
+    if op==0xED and data[1]==0x5F:  # LD A,R; P/V reflects IFF2, not parity.
+        return commit("s->a=s->r; s->f=(s->f&1)|(s->a&0xa8)|(s->a==0?0x40:0)|((s->iff&2)?4:0);",9)
+    if op==0xED and data[1]==0xA1:  # CPI; the adjusted subtraction supplies X/Y.
+        return commit("{uint16_t address=(s->h<<8)|s->l,count=(s->b<<8)|s->c;"
+                      " uint8_t value=read8(bus,address),diff=(uint8_t)(s->a-value);"
+                      " unsigned half=((s->a^value^diff)&0x10)!=0;"
+                      " uint8_t adjusted=(uint8_t)(diff-half);"
+                      " ++address; --count; ++s->wz;"
+                      " s->h=(uint8_t)(address>>8); s->l=(uint8_t)address;"
+                      " s->b=(uint8_t)(count>>8); s->c=(uint8_t)count;"
+                      " s->f=(s->f&1)|(diff&0x80)|(diff==0?0x40:0)|(half?0x10:0)"
+                      "|(adjusted&8)|((adjusted&2)<<4)|(count?4:0)|2;}",16)
     if op==0xED and data[1]==0x44:
         return commit("{uint8_t value=s->a; s->a=0; porttool_z80_subtract(s,value,0,0);}",8)
     if op == 0xED and data[1] in (0x46, 0x56, 0x5E):
@@ -481,7 +500,7 @@ def _q_mask(instruction):
         return 0
     if op==0xCB and instruction[1]<0x80:
         return 0
-    if op==0xED and (instruction[1]&0xc7==0x42 or instruction[1] in (0x44,0x67,0x6F,0xA0,0xA8,0xB0,0xB8)):
+    if op==0xED and (instruction[1]&0xc7==0x42 or instruction[1] in (0x44,0x5F,0x67,0x6F,0xA0,0xA1,0xA8,0xB0,0xB8)):
         return 0
     if op in (0xDD,0xFD) and (instruction[1] in (0x09,0x19,0x29,0x39,0x24,0x25,0x2c,0x2d,0x34,0x35)
                              or 0x80<=instruction[1]<=0xbf and instruction[1]&7 in (4,5,6)
@@ -558,7 +577,9 @@ def emit_z80(directory: Path, cpu: str, entries: list[int], output: Path,
         else:
             if " break;" in code:
                 code=code.replace(" break;",f" s->q_mask = 0x{_q_mask(instruction):02x}; break;")
-            cases.append((pc,f"        case 0x{pc:04x}: {code}\n"))
+            # In DD/FD CB forms only the two prefixes use M1 fetches.
+            fetches=2 if instruction[0] in (0xCB,0xDD,0xED,0xFD) else 1
+            cases.append((pc,f"        case 0x{pc:04x}: porttool_z80_m1(s,{fetches}); {code}\n"))
             translated += 1
     if not translated:
         raise ValueError("None of the reachable instructions match the reviewed Z80 startup subset")

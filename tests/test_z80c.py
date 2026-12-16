@@ -229,3 +229,48 @@ int main(void){
             subprocess.run([shutil.which("cc") or shutil.which("clang"),"-std=c11","-Wall","-Wextra","-Werror",
                             str(harness),"-o",str(out)],check=True)
             subprocess.run([str(out)],check=True,cwd=root)
+
+    def test_refresh_fetch_counts_and_cpi_flags_in_compiled_code(self):
+        program=bytes.fromhex("3e fe ed 4f 00 cb 00 ed 5f 76") + bytes(6) + bytes.fromhex("ed a1 76")
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            zf=root/"fixture.zip"
+            with ZipFile(zf,"w") as z:z.writestr("fixture",program)
+            config=root/"layout.json"
+            config.write_text(json.dumps({"schema":"porttool.arcade-z80-layout/1","chips":[
+                {"cpu":"main","member":"fixture","address":0,"size":len(program),
+                 "sha256":hashlib.sha256(program).hexdigest()}]}))
+            maps=root/"maps"
+            assemble_z80(zf,config,maps)
+            report=emit_z80(maps,"main",[0,16],root/"startup.c")
+            self.assertEqual(report["unsupported_sites"],[])
+            harness=root/"harness.c"
+            harness.write_text('''
+#include "startup.c"
+#include <assert.h>
+static uint8_t mem[65536];
+static uint8_t read_byte(void *b,uint16_t a){(void)b;return mem[a];}
+static void write_byte(void *b,uint16_t a,uint8_t v){(void)b;mem[a]=v;}
+int main(void){
+  PortToolZ80 s={0};s.b=0x80;s.iff=2;s.sp=0x9000;
+  assert(porttool_z80_run(&s,20,0,read_byte,write_byte)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
+  assert(s.r==0x84 && s.a==0x83 && s.f==0x85 && s.cycles==41 && s.pc==10);
+  porttool_z80_m1(&s,125);
+  assert(s.r==0x81);
+  assert(porttool_z80_interrupt(&s,0,0,write_byte)==0 && s.r==0x81);
+  assert(porttool_z80_interrupt(&s,1,0,write_byte)==1 && s.r==0x82 && s.cycles==52);
+  s=(PortToolZ80){.pc=16,.a=0x10,.f=1,.h=0x80,.c=2,.wz=0xffff};
+  mem[0x8000]=1;
+  assert(porttool_z80_run(&s,1,0,read_byte,write_byte)==PORTTOOL_Z80_BUDGET);
+  assert(s.pc==18 && s.cycles==16 && s.r==2 && s.wz==0 && s.a==0x10);
+  assert(s.h==0x80 && s.l==1 && s.b==0 && s.c==1 && s.f==0x3f);
+  s=(PortToolZ80){.pc=16,.a=1,.h=0x80,.c=1};
+  assert(porttool_z80_run(&s,1,0,read_byte,write_byte)==PORTTOOL_Z80_BUDGET);
+  assert(s.f==0x42 && s.c==0 && s.l==1);
+  return 0;
+}
+''')
+            exe=root/"test"
+            subprocess.run([shutil.which("cc") or shutil.which("clang"),"-std=c11","-Wall","-Wextra","-Werror",
+                            str(harness),"-o",str(exe)],check=True,capture_output=True)
+            subprocess.run([str(exe)],check=True,capture_output=True)

@@ -255,7 +255,11 @@ CPU, or floating-point semantics.
 The startup C ABI also exposes an explicit interrupt entry point for a host
 that already schedules a board. It supports the CPU-level NMI and IM 1
 entry paths, EI delay, and return-from-interrupt state. It does not schedule a
-board, implement daisy-chain acknowledgement, or handle IM 0 or IM 2.
+board, implement daisy-chain acknowledgement, or handle IM 0 or IM 2. Recognized instructions update the
+seven-bit refresh count per opcode/prefix fetch and accepted interrupt while
+preserving its stored high bit. Board hosts must account for any idle HALT
+fetches with `porttool_z80_m1`. `LD A,R` reports IFF2 at the instruction
+boundary; cycle-level interrupt races are outside this static model.
 
 Use `--word-table address:count` only after identifying a table of
 little-endian ROM target addresses. Both Z80 commands validate the table
