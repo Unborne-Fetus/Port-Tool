@@ -51,7 +51,7 @@ async def main():
             await wait('document.getElementById("jobState").textContent==="build · failed"')
             await page.locator('#handoffButton').click();await page.locator('#issueTitle').wait_for(state='visible')
             assert 'runtime' in await page.locator('#issueObserved').input_value()
-            selected=out/'selected-source.c';selected.write_text('int example(void) { return 42; }\n')
+            selected=out/'selected-source.c';selected_bytes=b'int example(void) { return 42; }\r\n';selected.write_bytes(selected_bytes)
             await page.locator('#exchangeMessage').fill('Please inspect this one issue and the selected source file.')
             await page.locator('#exchangeFiles').set_input_files(selected)
             async with page.expect_download() as download:
@@ -63,7 +63,7 @@ async def main():
             assert handoff['build_status']['last_action']['state']=='failed'
             assert handoff['repro_steps'] and handoff['test_steps'] and handoff['relevant_paths']
             assert all(v is False for v in handoff['local_only'].values())
-            assert outgoing['files'][0]['content']==selected.read_text()
+            assert outgoing['files'][0]['content'].encode('utf-8')==selected_bytes
             content='--- a/selected-source.c\n+++ b/selected-source.c\n@@ -1 +1 @@\n-old\n+proposed_only\n'
             reply={**outgoing,'id':'f'*32,'direction':'to-local','handoff':None,'messages':[{'author':'codebot','text':'Review-only proposal from Code Bot.'}],'files':[{'path':'proposal.patch','content':content,'sha256':hashlib.sha256(content.encode()).hexdigest()}]}
             reply_file=out/'desktop-return.porttool.json';reply_file.write_text(json.dumps(reply))
@@ -73,7 +73,7 @@ async def main():
                 await page.locator('[data-review][data-file="0"]').click()
             saved=out/'reviewed-proposal.patch';await (await reviewed.value).save_as(saved)
             assert saved.read_bytes()==content.encode()
-            assert selected.read_text()=='int example(void) { return 42; }\n'
+            assert selected.read_bytes()==selected_bytes
             assert not errors,errors
             await page.screenshot(path=str(out/'desktop.png'),full_page=True)
             await page.set_viewport_size({'width':390,'height':844})

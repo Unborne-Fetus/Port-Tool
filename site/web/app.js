@@ -7,8 +7,9 @@ function refresh(){files=chatFiles(exchange,$('extraNote').value);const selected
 $('importButton').onclick=()=>$('packetFile').click();
 $('packetFile').onchange=async()=>{const f=$('packetFile').files[0];if(!f)return;try{
  if(f.size>5*1024*1024)throw Error('Choose an exchange packet up to 5 MiB. ROMs, saves and credentials stay local.');
- const value=JSON.parse(await f.text());exchange=value.schema==='porttool.handoff/1'?await wrapHandoff(value):await validateExchange(value);
- if(exchange.direction!=='to-site')throw Error('This packet is a return for the local review inbox. Import an outgoing exchange from the desktop tool here.');
+ const value=JSON.parse(await f.text()),candidate=value.schema==='porttool.handoff/1'?await wrapHandoff(value):await validateExchange(value);
+ if(candidate.direction!=='to-site')throw Error('This packet is a return for the local review inbox. Import an outgoing exchange from the desktop tool here.');
+ exchange=candidate;
  const p=exchange.handoff;$('projectName').textContent=p.project.name;$('architecture').textContent=p.project.format+' / '+p.project.architecture;$('identity').textContent=p.project.id+' · SHA-256 '+p.project.source_sha256;$('issueTitle').textContent=p.known_issue.title;$('observed').textContent=p.known_issue.observed;$('expected').textContent=p.known_issue.expected;$('buildStatus').textContent=JSON.stringify(p.build_status,null,2);$('fileName').textContent=f.name+' · '+exchange.messages.length+' messages · '+exchange.files.length+' selected files';$('workspace').hidden=false;refresh();message('Exchange ready. Review the chat files, then prepare a return message or patch packet below.');
  }catch(e){message(e.message,true);}finally{$('packetFile').value='';}};
 $('extraNote').oninput=()=>{if(exchange)refresh();};$('previewSelect').onchange=()=>{$('filePreview').textContent=files[$('previewSelect').value];};
