@@ -62,6 +62,12 @@ def main(argv=None):
     p=commands.add_parser("inspect-switch");p.add_argument("input",type=Path);p.add_argument("--symbols",type=Path,required=True);p.add_argument("--entry",action="append",default=[])
     p=commands.add_parser("recompile-switch");p.add_argument("input",type=Path);p.add_argument("--symbols",type=Path,required=True);p.add_argument("--output",type=Path,required=True);p.add_argument("--entry",action="append",default=[])
     p=commands.add_parser("build-switch");p.add_argument("directory",type=Path);p.add_argument("--target",choices=["windows","headless","web"],default="windows");p.add_argument("--compiler")
+    p=commands.add_parser("port-gb",help="Statically port a local 32 KiB DMG cartridge")
+    p.add_argument("input",type=Path)
+    p.add_argument("output",type=Path)
+    p.add_argument("--target",choices=["windows","web","headless","library"],default="windows")
+    p.add_argument("--profile",type=Path,help="Override optional hash-bound code roots")
+    p.add_argument("--compiler")
     p=commands.add_parser("recompile-homebrew");p.add_argument("input",type=Path);p.add_argument("output",type=Path);p.add_argument("--sha256",required=True);p.add_argument("--profile",type=Path,required=True)
     p=commands.add_parser("build-homebrew");p.add_argument("directory",type=Path);p.add_argument("--target",choices=["windows","headless","web","library"],default="windows");p.add_argument("--compiler")
     for name in ("recover-gb-startup", "recover-ps1-leaf", "build-snes-bootstrap", "build-gba-mode3", "recover-ps1-frame"):
@@ -93,6 +99,13 @@ def main(argv=None):
         elif args.command=="inspect-switch":result=recover_switch(args.input,args.symbols,entries=args.entry)
         elif args.command=="recompile-switch":result=recover_switch(args.input,args.symbols,args.output,entries=args.entry)
         elif args.command=="build-switch":result=build_switch(args.directory,args.target,args.compiler)
+        elif args.command=="port-gb":
+            from .gb_static import local_recipe
+            from .homebrew import recover,build
+            profile=json.loads(args.profile.read_text(encoding='utf-8')) if args.profile else None
+            recipe=local_recipe(args.input,profile)
+            recovery=recover(args.input,args.output,recipe['sha256'],recipe['profile'])
+            result=dict(recovery=recovery,build=build(args.output,args.target,args.compiler))
         elif args.command=="recompile-homebrew":
             from .homebrew import recover
             result=recover(args.input,args.output,args.sha256,json.loads(args.profile.read_text(encoding='utf-8')))

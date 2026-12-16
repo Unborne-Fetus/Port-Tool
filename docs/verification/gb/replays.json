@@ -1,0 +1,150 @@
+{
+  "native": "Linux x86-64 shared library",
+  "web": "Chromium, intercepted loopback origin",
+  "results": {
+    "pong": {
+      "input_sha256": "0e9607ffd5de9589101884c7d677b6b99ec1dfdaca3a1e83df9a0788d94c3832",
+      "instructions": 375,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 508,
+      "distinct_frames": 362,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "snake": {
+      "input_sha256": "e69e0758ae2d21b3f4794386558b2f62bfa24fc49c7c6cde440037357541958f",
+      "instructions": 195,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 400,
+      "distinct_frames": 196,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "rubik": {
+      "input_sha256": "4b6da61718828e446a67ea93a37f45f849011629ec98330055e3b873164538d1",
+      "instructions": 1208,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 510,
+      "distinct_frames": 27,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "brkinvout": {
+      "input_sha256": "a8b209358ebeacd5f5462b883a51248c9889691af8af60a7f7ebcc60a571ca3f",
+      "instructions": 334,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 120,
+      "distinct_frames": 416,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "2048gb": {
+      "input_sha256": "3ea2376b15b34bd26b10e6b31d2753bf8b086098dbdb5ee84d9c0f03d66d3d7f",
+      "instructions": 1297,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 476,
+      "distinct_frames": 199,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "airplanz": {
+      "input_sha256": "736b821e17f5509d9b0088289977e1232e18338cad923f3e5588300d8622a662",
+      "instructions": 1181,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 459,
+      "distinct_frames": 13,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "bit_bang": {
+      "input_sha256": "2a4e25370cab3fa7b76a7ca630321b585be70aa4030ac776228c0641154c7735",
+      "instructions": 3621,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 460,
+      "distinct_frames": 51,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "game_boy_of_life": {
+      "input_sha256": "d491f5d18f0fad55e660277210d1a07a7b52b65c480927e5c78f2f70d824895a",
+      "instructions": 3786,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 505,
+      "distinct_frames": 16,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "gb-wordyl": {
+      "input_sha256": "acc12e3e920e0c432606846da60a5ca9bba21f8012304e8de4a26f88273d14de",
+      "instructions": 5006,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 373,
+      "distinct_frames": 107,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "madpews-battlegrounds": {
+      "input_sha256": "6aa0bfb4223def21034226ce61550ed1efb64da72a2b41a2f7d702a902ece4f3",
+      "instructions": 1969,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 349,
+      "distinct_frames": 310,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "maxpirate": {
+      "input_sha256": "ade748a976cc87d382cf538daf441a3545c324c81d5fcda1f89ec0511b227d7a",
+      "instructions": 8888,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 240,
+      "distinct_frames": 65,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "rex-run-v1-0": {
+      "input_sha256": "9e074f66648f709528e4fc908dd979d098d74ab54cb24d09a75fa69d674eccaf",
+      "instructions": 2611,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 459,
+      "distinct_frames": 463,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    }
+  }
+}

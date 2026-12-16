@@ -17,16 +17,22 @@ API void *pt_save(void){bytes_copy(&saved_machine,&machine,sizeof machine);saved
 API int pt_load(unsigned size){
  if(size!=sizeof machine||!bytes_equal(saved_machine.snapshot_id,"@BUILD_ID@",64))return 0;
  unsigned checksum=saved_machine.snapshot_checksum;saved_machine.snapshot_checksum=0;unsigned actual=fingerprint(&saved_machine,sizeof saved_machine);saved_machine.snapshot_checksum=checksum;if(checksum!=actual)return 0;
+#if PLATFORM==12
+ if(saved_machine.gb.clock>=24||saved_machine.gb.lcd>=70224||saved_machine.gb.ei>2)return 0;
+#else
  if(saved_machine.gpu_phase>2||saved_machine.pad_phase>5||saved_machine.touch_x>255||saved_machine.touch_y>191||saved_machine.ng_address>65535)return 0;
  if(saved_machine.gs_phase>1||saved_machine.firmware_audio_length>800||saved_machine.firmware_audio_pending>800||saved_machine.pce_vdc_select>=20||saved_machine.pce_vram_address>32767||saved_machine.pce_palette_address>511||saved_machine.pce_freq>4095)return 0;
  if(PLATFORM==10&&(saved_machine.display_address>VRAM_SIZE-512*272*4||saved_machine.display_stride!=512||saved_machine.display_format!=3))return 0;
+#endif
  for(unsigned i=0;i<IMAGE_COUNT;i++)if(saved_machine.cpu[i].failed)return 0;
  bytes_copy(&machine,&saved_machine,sizeof machine);machine.snapshot_checksum=0;machine.buttons=machine.touch_down=0;last_error=0;
  audio_count=0;return render();
 }
 API int pt_init(void){
  bytes_zero(&machine,sizeof machine);last_error=0;audio_count=0;screen_w=screen_h=0;
+#if PLATFORM!=12
  for(unsigned i=0;i<4;i++)machine.psg_volume[i]=15;
+#endif
  bytes_copy(machine.snapshot_id,"@BUILD_ID@",64);@INIT@
  return 1;
 }

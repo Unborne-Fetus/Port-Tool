@@ -8,6 +8,8 @@ on:
       - 'porttool/homebrew.py'
       - 'porttool/static_callback.py'
       - 'porttool/nds.py'
+      - 'porttool/gb_static.py'
+      - 'tests/test_gb_cartridge.py'
       - 'porttool/templates/portable/**'
       - 'scripts/verify_console_homebrew.py'
       - 'scripts/verify_existing_players.py'
@@ -35,6 +37,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p test_homebrew.py -v
           python -m unittest discover -s tests -p test_static_callback.py -v
+          python -m unittest discover -s tests -p test_gb_cartridge.py -v
       - name: Exercise actual Windows EXEs, GDI, keyboard, touch and save files
         shell: pwsh
         run: python scripts/verify_console_homebrew.py --target windows --compiler clang --scratch "$env:RUNNER_TEMP/console-private" --receipts console-proof

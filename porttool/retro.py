@@ -4,7 +4,7 @@ from __future__ import annotations
 # Names are scope, not a compatibility list. Only title-specific test receipts
 # can prove gameplay, not a general capability row or recognized container.
 PLATFORMS = (
-    ("gb", "Game Boy", "experimental", "Fixed-cartridge background tile browser homebrew verified; no full video, audio, or mapper runtime."),
+    ("gb", "Game Boy", "experimental", "32 KiB DMG cartridge ports with sprites, interrupts, pulse audio and snapshots. No general ROM banking or full audio."),
     ("gbc", "Game Boy Color", "experimental", "Fixed-cartridge browser homebrew verified with guest RGB555 colors; no full CGB runtime."),
     ("gba", "Game Boy Advance", "experimental", "Mode 3 browser homebrew and bounded ARM startup traces. Thumb and full runtime remain open."),
     ("nds", "Nintendo DS", "experimental", "Strict dual-CPU unencrypted homebrew loader and ARM static bitmap player; see per-build gameplay receipts. No general DS compatibility."),

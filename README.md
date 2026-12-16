@@ -63,6 +63,10 @@ title-specific test receipt can establish actual gameplay for a given build.
 - `porttool build-sega8`: strict static Master System and Game Gear builds for
   reviewed unbanked cartridges. Authored demo ROMs verified input, video, and audio.
   See the [Sega 8-bit build notes](porttool/templates/sega8/README.md).
+- `porttool port-gb input.gb NEW_DIRECTORY --target windows --compiler clang`
+  builds a standalone player for supported 32 KiB DMG cartridges. For a single
+  HTML player use `--target web --compiler PATH_TO_WASM_CLANG`. See the
+  [independent Game Boy replay results and limitations](docs/verification/gb/README.md).
 - `porttool build-gb-web input.gb new-output.html --compiler zig`: fixed
   32 KiB GB/GBC background-tile browser player with arrows; no sprites,
   audio, saves or banking. A Wasm-capable Clang can be used in place of Zig.

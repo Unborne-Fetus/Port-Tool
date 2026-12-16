@@ -3,6 +3,9 @@
 Scope: preserve Game Boy, Game Boy Color, Game Boy Advance, SNES, Master System
 and Game Gear; extend the ten previously partial platforms and add Nintendo DS.
 Xbox is excluded. Mario 64 and PlayChoice-10 backends are unchanged.
+See also the [12 independent Game Boy cartridge replays](verification/gb/README.md),
+which are measured separately from the console fixtures below.
+
 
 **These systems are not fully supported.** This change adds eleven bounded
 static entry/callback/ABI demonstrations. It does not establish that arbitrary

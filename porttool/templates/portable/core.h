@@ -28,6 +28,7 @@ static uint32_t fingerprint(const void *p,size_t n){const unsigned char*b=p;uint
 static void bytes_copy(void *dst,const void *src,size_t n){unsigned char*d=dst;const unsigned char*s=src;while(n--)*d++=*s++;}
 static void bytes_zero(void *dst,size_t n){unsigned char*d=dst;while(n--)*d++=0;}
 static int bytes_equal(const void *a,const void *b,size_t n){const unsigned char*x=a,*y=b;while(n--)if(*x++!=*y++)return 0;return 1;}
+#if PLATFORM != 12
 static uint32_t rd(Cpu*,uint32_t,unsigned);
 static void wr(Cpu*,uint32_t,unsigned,uint32_t);
 static void service(Cpu*,unsigned);
@@ -36,3 +37,4 @@ static uint32_t h_arithmetic(Cpu*s,uint32_t a,uint32_t b,unsigned sub){unsigned 
 static void hpush(Cpu*s,uint32_t v){wr(s,0x2100u+(s->r[3]&255),1,v);s->r[3]=(s->r[3]-1)&255;}
 static uint32_t hpop(Cpu*s){s->r[3]=(s->r[3]+1)&255;return rd(s,0x2100u+s->r[3],1);}
 static void h_mpr(Cpu*,unsigned,unsigned);
+#endif

@@ -19,7 +19,7 @@ from .nds import load_nds
 from .static_callback import Translator
 
 TEMPLATES = Path(__file__).with_name('templates')/'portable'
-PLATFORMS = {'nds':1,'ps1':2,'genesis':3,'sega-cd':4,'neogeo':5,'sega-32x':6,'saturn':7,'dreamcast':8,'ps2':9,'psp':10,'pce':11}
+PLATFORMS = {'nds':1,'ps1':2,'genesis':3,'sega-cd':4,'neogeo':5,'sega-32x':6,'saturn':7,'dreamcast':8,'ps2':9,'psp':10,'pce':11,'gb':12}
 SERVICES={'psp':{'sceCtrl:1f803938':1,'sceDisplay:289d82fe':2,'sceAudio:5ec81c55':3,'sceAudio:13f592bc':4},
           'ps2':{'ps2sdk:padRead':5}}
 
@@ -129,6 +129,17 @@ def recover(source, output, expected_sha256, profile):
     digest = hashlib.sha256(data).hexdigest()
     if expected_sha256 != digest:
         raise ValueError('Input SHA-256 does not match the reviewed homebrew input')
+    if isinstance(profile,dict) and profile.get('platform')=='gb':
+        from .gb_static import compile_cart
+        blocks,processor=compile_cart(data,profile)
+        mask=sum(1<<((i-64)//8) for i in set(processor['interrupts']))
+        runtime=(TEMPLATES/'dmg.c').read_text().replace('@BLOCKS@',blocks).replace('@IRQ_MASK@',str(mask))
+        exports=(TEMPLATES/'exports.c').read_text().replace('@INIT@','initialize();').replace('@STEP@','if(!frame(&machine.cpu[0]))return 0;')
+        combined=('/* PORTTOOL_PRIVATE_GAME_DATA: embedded local input; do not exchange. */\n'
+                  '#define PLATFORM 12\n#define IMAGE_COUNT 1\n'
+                  +(TEMPLATES/'core.h').read_text()
+                  +'static const uint8_t image_0[]={'+','.join(map(str,data))+'};\n'+runtime+'\n'+exports)
+        return _stage(output,digest,combined,'gb',[processor],{},'entry')
     if not isinstance(profile,dict) or set(profile)-{'platform','callbacks','mapping','program','fixed','services','execution'}:
         raise ValueError('Expected a reviewed platform/callback profile')
     cpus, ram_base, big = read_input(data,profile,source)
@@ -198,13 +209,17 @@ def recover(source, output, expected_sha256, profile):
         else:dispatch.append(block)
     exports = (TEMPLATES/'exports.c').read_text().replace('@INIT@',''.join(init)).replace('@STEP@',''.join(dispatch))
     combined = defines+(TEMPLATES/'core.h').read_text()+'\n'+'\n'.join(images)+'\n'+(TEMPLATES/'machine.c').read_text()+'\n'+'\n'.join(code)+'\n'+exports
+    return _stage(output,digest,combined,profile['platform'],reports,reviewed_services,execution)
+
+
+def _stage(output,digest,combined,platform,reports,reviewed_services,execution):
     build_id=hashlib.sha256(combined.encode()+ (TEMPLATES/'native.c').read_bytes()+(TEMPLATES/'player.html').read_bytes()).hexdigest()
     combined=combined.replace('@BUILD_ID@',build_id)
-    report=dict(schema='porttool.homebrew-recovery/1',platform=profile['platform'],input_sha256=digest,
+    report=dict(schema='porttool.homebrew-recovery/1',platform=platform,input_sha256=digest,
                 build_id=build_id,processors=reports,reviewed_services=reviewed_services,cpu_interpreter=False,status='recovered',
                 analyzed=True,recovered=True,compiled=False,launched=False,gameplay_tested=False,
                 boot_environment=False,execution_model='resumable guest entries' if execution=='entry' else 'reviewed frame callbacks',
-                scope={'nds':'Unencrypted ARM-only DS bitmap homebrew','ps1':'Reviewed PS1 frame callback, GP0 rectangles and digital pad','genesis':'Reviewed 68000 frame callback, Mode 5 tiles/sprites, digital pad and PSG',
+                scope={'gb':'Fixed 32 KiB DMG cartridge, static interrupt roots, verified HRAM, frame-level LCD and pulse audio','nds':'Unencrypted ARM-only DS bitmap homebrew','ps1':'Reviewed PS1 frame callback, GP0 rectangles and digital pad','genesis':'Reviewed 68000 frame callback, Mode 5 tiles/sprites, digital pad and PSG',
                        'sega-32x':'Reviewed 68000 plus master SH2 callbacks, shared communication and direct-color line table; slave idle',
                        'sega-cd':'Explicitly mapped IP/SP callbacks, shared Word RAM, Genesis VDP/pad/PSG; no BIOS/disc streaming',
                        'neogeo':'Reviewed fixed P-ROM callback, cartridge FIX layer and digital pad; no C-ROM sprites or Z80/YM2610',
@@ -212,10 +227,12 @@ def recover(source, output, expected_sha256, profile):
                        'dreamcast':'Reviewed integer SH4 callback, PVR RGB565 framebuffer and one Maple condition DMA',
                        'ps2':'Reviewed low-32-bit EE callback, GIF A+D sprite DMA and explicit padRead ABI substitute; no IOP/VU',
                        'psp':'Reviewed fixed Allegrex callback, explicit display/control/PCM firmware ABI substitutes; no PRX boot or GE',
-                       'pce':'Reviewed unbanked HuC6280 callback, VDC background tiles, VCE palette, one pad and PSG waveform channel'}[profile['platform']],
+                       'pce':'Reviewed unbanked HuC6280 callback, VDC background tiles, VCE palette, one pad and PSG waveform channel'}[platform],
                 limits=['Unsupported instructions/peripherals reject; no general game compatibility',
                         'No timing-accurate hardware, firmware, encryption, overlays or dynamic code',
                         'Saves are build-bound local host snapshots, not console save-file compatibility'])
+    if platform=='gb':
+        report['limits'].append('DMG mode only. No ROM remapping, link, accurate LCD access contention, wave/noise channels or sweep/envelopes.')
     if output.exists() or output.is_symlink():
         raise ValueError('Choose a new private recovery directory')
     output.parent.mkdir(parents=True,exist_ok=True)
