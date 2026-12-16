@@ -61,8 +61,16 @@ class Workspace:
         if project.report_path.exists():
             previous=project.report()
             for key in ("recovery","builds","receipts"): report[key]=previous.get(key,report[key])
-        if not project.settings_path.exists():
-            write_json(project.settings_path,{"schema":"porttool.local-project/1","id":report["id"],"source_path":str(Path(source).resolve()),"tools":{},"runtime":{},"symbols_file":"","platform":"auto"})
+        source_path=str(Path(source).resolve())
+        if project.settings_path.exists():
+            settings=project.settings()
+            # An explicit import of the same bytes repairs a moved input without
+            # losing project configuration or previously verified output receipts.
+            if settings.get("source_path") != source_path:
+                settings["source_path"]=source_path
+                write_json(project.settings_path,settings)
+        else:
+            write_json(project.settings_path,{"schema":"porttool.local-project/1","id":report["id"],"source_path":source_path,"tools":{},"runtime":{},"symbols_file":"","platform":"auto"})
         project.save(report);return project
 
     def list(self):

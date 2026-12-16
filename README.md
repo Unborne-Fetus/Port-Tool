@@ -156,6 +156,10 @@ for runtimes that need their own toolchain or launch scripts:
 python -m porttool stage-runtime PROJECT_ID /path/to/new-runtime-workspace
 ```
 
+If the input was moved, import it again from the new location. An identical SHA-256
+relinks the existing project and keeps its local settings and build history.
+Different input bytes always get a separate project.
+
 Only attach build code you trust. Staging neither compiles nor runs it; the
 output remains local, and a staged or compiled runtime is not gameplay proof.
 

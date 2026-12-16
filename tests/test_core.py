@@ -92,6 +92,28 @@ class CoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runtime_cmake_options({"web_options": bad}, "web")
 
+    def test_explicit_reimport_repairs_moved_source_without_discarding_project_state(self):
+        work=Workspace(self.root/"work")
+        original=self.file("disc.gcm",disc())
+        project=work.create(original)
+        project.configure({"runtime":{"source_dir":"local-runtime"}})
+        report=project.report()
+        report["receipts"].append({"kind":"recover","state":"complete"})
+        project.save(report)
+        moved=original.rename(self.root/"moved.gcm")
+
+        different=work.create(self.file("different.gcm",disc() + b"DIFFERENT"))
+        self.assertNotEqual(different.root,project.root)
+        self.assertEqual(project.settings()["source_path"],str(original.resolve()))
+
+        imported=work.create(moved)
+        self.assertEqual(imported.root,project.root)
+        self.assertEqual(imported.settings()["source_path"],str(moved.resolve()))
+        self.assertEqual(imported.settings()["runtime"],{"source_dir":"local-runtime"})
+        self.assertEqual(imported.report()["receipts"],report["receipts"])
+        result=perform(imported,"assets")
+        self.assertEqual((imported.root/result["directory"]/"data.bin").read_bytes(),b"TEST")
+
     def test_task_cannot_supply_arbitrary_commands_or_a_different_input(self):
         p=Workspace(self.root/"work").create(self.file("source.dol",dol()));r=p.report()
         task={"schema":"porttool.task/1","project_id":r["id"],"source_sha256":r["source"]["sha256"],"kind":"analyze","parameters":{"shell":"bad"}}
