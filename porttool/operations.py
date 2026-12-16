@@ -13,6 +13,7 @@ import zipfile
 from .analysis import analyze
 from .formats import canonical_n64, sha256, safe_member
 from .projects import write_json
+from .powerpc import lower_static_gekko, stage_support
 
 
 def resource_root():
@@ -85,7 +86,7 @@ def _audit(directory):
 def recover(project, options, log):
     source,settings=verify_source(project);report=project.report();image=report["image"]
     run_id=uuid.uuid4().hex[:12];stage=project.root/"recovery"/run_id;stage.mkdir(parents=True)
-    fmt=image["format"]
+    fmt=image["format"]; lowered=[]
     if fmt in ("dol","gamecube-disc"):
         tool=find_tool("dolrecomp",settings);input_file=_dol_input(source,report,stage)
         cpu="broadway" if settings.get("platform")=="wii" else "gekko"
@@ -93,7 +94,15 @@ def recover(project, options, log):
         generated=stage/"output"/"generated"
         if not generated.exists(): generated=stage/"output"
         runtime=resource_root()/"toolchains/runtime/dolrecomp"
-        if runtime.is_dir():
+        ppc_support=settings.get("runtime",{}).get("powerpc_support")
+        if ppc_support:
+            if cpu!="gekko":
+                raise ValueError("Static support is currently verified only for GameCube/Gekko")
+            stage_support(ppc_support,stage/"support")
+            lowered=lower_static_gekko(generated)
+            write_json(stage/"static-lowering.json",{"sites":lowered})
+            log(f"Statically lowered {len(lowered)} fixed PowerPC instructions")
+        elif runtime.is_dir():
             shutil.copytree(runtime,stage/"support",dirs_exist_ok=True)
         backend="dolrecomp"
     elif fmt=="n64-rom" or fmt.startswith("elf") and image["architecture"]=="mips":
@@ -117,9 +126,12 @@ def recover(project, options, log):
     files=[{"path":str(p.relative_to(project.root)),"size":p.stat().st_size,"sha256":sha256(p)} for p in generated.rglob("*") if p.is_file()]
     write_json(stage/"files.json",files)
     report["recovery"]={"backend":backend,"directory":str(generated.relative_to(project.root)),"run_id":run_id,"c_files":audit["c_files"],"fallback_sites":audit["fallback_sites"],"manifest":str((stage/"files.json").relative_to(project.root)),"artifact_count":len(files),"playable":False}
+    if lowered:
+        report["recovery"]["static_sites_lowered"]=len(lowered)
+        report["recovery"]["static_lowering_manifest"]=str((stage/"static-lowering.json").relative_to(project.root))
     report["stages"][2]["state"]="complete"
+    report["blockers"]=[b for b in report["blockers"] if b["id"]!="cpu-lowering"]
     if audit["fallback_sites"]:
-        report["blockers"]=[b for b in report["blockers"] if b["id"]!="cpu-lowering"]
         report["blockers"].insert(0,{"id":"cpu-lowering","title":"Resolve generated CPU fallback sites","detail":f"The source audit found {audit['fallback_sites']} sites. Implement static semantics or host services and audit again. No interpreter fallback is enabled.","status":"open","severity":"blocking"})
     project.save(report);return report["recovery"]
 
@@ -132,7 +144,7 @@ def build(project, options, log):
     if target=="cpu":
         recovery=report.get("recovery")
         if not recovery or recovery["backend"]!="dolrecomp": raise ValueError("Recover PowerPC C first, or attach a full runtime project to build this architecture")
-        generated=project.root/recovery["directory"];support=generated.parent.parent/"support"
+        generated=project.root/recovery["directory"];support=project.root/"recovery"/recovery["run_id"]/"support"
         if not (support/"cpu/cpu.c").is_file(): raise ValueError("CPU support headers are missing. Use the complete package or run scripts/build_toolchains.py.")
         src=stage/"source";src.mkdir()
         text='cmake_minimum_required(VERSION 3.20)\nproject(PortToolCPU C)\nset(CMAKE_C_STANDARD 11)\n'

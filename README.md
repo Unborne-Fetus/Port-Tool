@@ -131,3 +131,13 @@ or saves from commercial games.
 
 All work stays on `main`. The Site source is under `site/`; its existing project
 ID is preserved. `scripts/stage_site.py` copies only its static HTML/CSS/JS.
+
+### Optional GameCube static CPU support
+
+Set `runtime.powerpc_support` to an explicitly trusted source directory with
+`cpu/cpu.c`, `cpu/cpu.h`, and `common/types.h`. Its header must expose the
+GameCube SPR and cache helpers. On recovery, Port Tool stages those source
+files, lowers the known fixed instructions into C and records their original
+words, addresses and cycle costs. Unrecognized instructions remain visible
+in the fallback audit. The normal **Build CPU** operation compiles with the
+selected support; it does not supply video, audio, input, or a playable host.
