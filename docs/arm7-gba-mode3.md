@@ -19,3 +19,21 @@ code, general RAM, audio, save data, hardware timing, IRQ, PPU layers, DMA,
 or native build target. Unsupported instructions fail at generation time,
 and unsupported memory accesses fail visibly during execution. Translation
 output contains ROM-derived immediates; keep commercial output private.
+
+## Bounded ARM startup diagnostic
+
+`python -m porttool diagnose-gba-startup local.gba --grant-rom-read START:END`
+executes the fixed set of lifted ARM startup addresses under Node. Repeat the
+grant flag for each separately reviewed source range. Addresses must be word
+aligned, and END is exclusive. No HTML, ROM material, ROM samples, or translated
+source are written by the diagnostic. The input is locally rechecked against the
+source SHA-256 before startup executes. Diagnostic results are not gameplay.
+
+The diagnostic models IRQ/system banked SP and LR, NZCV and interrupt mask
+bits, and aligned word reads/writes within EWRAM and IWRAM. It supports the
+bounded startup forms of CPSR writes, register compare and signed BLT, PC-to-LR
+moves, and word copy/clear operations. It does not deliver interrupts, switch
+into Thumb, access other devices, or interpret instructions. An indirect BX
+is reported as an explicit boundary with its observed target. The normal Mode 3
+builder still rejects unresolved BX instructions rather than outputting a
+misleading playable package.

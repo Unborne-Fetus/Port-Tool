@@ -384,13 +384,19 @@ def recover(nro_path, elf_path, output=None, entries=()):
     return dict(report, output=str(output))
 
 
+def _build_executable(target, host_os):
+    if target == "web":
+        return "game.js"
+    return "game.exe" if target == "windows" or host_os == "nt" else "game"
+
+
 def build(directory, target="headless", compiler=None):
     directory = Path(directory).resolve()
     if not (directory / "recovery.local.json").is_file():
         raise ValueError("Expected a local Switch recovery directory")
     if target not in ("windows", "headless", "web"):
         raise ValueError("Unknown Switch build target")
-    executable = "game.exe" if target == "windows" else ("game.js" if target == "web" else "game")
+    executable = _build_executable(target, os.name)
     cc = compiler or ("emcc" if target == "web" else ("clang" if os.name == "nt" else "cc"))
     command = [cc, "-std=c11", "-O2", "-ffp-contract=off", "runtime.c", "-o", executable]
     if target == "windows":
@@ -422,7 +428,7 @@ def build(directory, target="headless", compiler=None):
                 raise RuntimeError('Compiler did not produce the expected fresh output: '+name)
         if target=='web' and (stage/'game.wasm').read_bytes()[:4]!=b'\0asm':
             raise RuntimeError('Compiler output is not WebAssembly')
-        if target=='windows' and (stage/executable).read_bytes()[:2]!=b'MZ':
+        if executable.endswith(".exe") and (stage/executable).read_bytes()[:2]!=b'MZ':
             raise RuntimeError('Compiler output is not a Windows executable')
         for name in names:os.replace(stage/name,directory/name)
     report = json.loads((directory / "recovery.local.json").read_text(encoding="utf-8"))

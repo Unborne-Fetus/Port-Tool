@@ -15,3 +15,7 @@ The workbench now lists the sixteen retro expansion platforms and distinguishes 
 A second retro batch adds playable authored browser demonstrations for SNES (guest-written sprites, movement and a goal) and GBA (static ARM, Mode 3 bitmap and keypad input). This is not broad retail compatibility.
 
 The fixed-cartridge Game Boy and Game Boy Color paths now have playable authored browser demos with guest-written tiles and palettes. PS1 adds a small native controller and GPU rectangle proof, not a playable console boot.
+
+Additional experimental progress: bounded GBA ARM boot diagnostics, native SH-2, SH-4, R5900 and fixed Allegrex C proof paths, and a local reviewed PC Engine HuCard build with a pinned interpreter-free SDK. These do not add retail gameplay support.
+
+Sega CD now has a bounded local IP/SP boot-record extraction path and a synthetic proof with both 68000 programs running as native code. There is no Sega CD BIOS, disc boot, or gameplay support in this path. Windows headless Switch builds now use and validate the expected EXE filename.

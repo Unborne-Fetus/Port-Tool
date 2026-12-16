@@ -1,0 +1,152 @@
+diff --git a/runtime/src/runtime.cpp b/runtime/src/runtime.cpp
+index c4e8450..7abbc3d 100644
+--- a/runtime/src/runtime.cpp
++++ b/runtime/src/runtime.cpp
+@@ -598,145 +598,2 @@ void execute_test(Bus& bus, Cpu& s, std::uint8_t op, std::uint8_t lo,
+-Exit interpret_step(Bus& bus, Cpu& s, std::uint64_t deadline) {
+-    if(s.ticks >= deadline) return Exit::budget;
+-    bus.begin_instruction(s);
+-    const auto op=bus.fetch_code(s,s.pc);
+-    if(op==0x73 || op==0xC3 || op==0xD3 || op==0xE3 || op==0xF3) {
+-        interpret_block(bus,s,op); return Exit::executed;
+-    }
+-    if(op==0x00) {
+-        // Skip the signature without reading it. In particular it must not
+-        // poll an MMIO device merely because the encoding crosses a page.
+-        const auto resume=static_cast<std::uint16_t>(s.pc+2);
+-        push(bus,s,static_cast<std::uint8_t>(resume>>8));
+-        push(bus,s,static_cast<std::uint8_t>(resume));
+-        push(bus,s,static_cast<std::uint8_t>((s.p|B)&~T));
+-        s.p=static_cast<std::uint8_t>((s.p|I)&~(D|T));
+-        const auto low=bus.read(s,0xFFF6),high=bus.read(s,0xFFF7);
+-        s.pc=static_cast<std::uint16_t>(low|(unsigned(high)<<8));
+-        bus.retire(s,8,false);
+-        return Exit::executed;
+-    }
+-    // Fetch all operands before touching guest state. Unsupported opcodes
+-    // return without fetching speculative operands or mutating the machine.
+-    unsigned size=1, cycles=2;
+-    const auto data=data_instruction(op);
+-    const auto rmw=rmw_instruction(op);
+-    const auto test_bytes=test_size(op);
+-    if(data.op!=DataOp::none) size=data_size(data.mode);
+-    else if(rmw.op!=RmwOp::none) size=rmw.size;
+-    else if(test_bytes) size=test_bytes;
+-    else switch(op) {
+-    case 0x03: case 0x13: case 0x23:
+-    case 0x53: case 0x43: case 0x44:
+-    case 0x07: case 0x17: case 0x27: case 0x37: case 0x47: case 0x57: case 0x67: case 0x77:
+-    case 0x87: case 0x97: case 0xA7: case 0xB7: case 0xC7: case 0xD7: case 0xE7: case 0xF7:
+-    case 0x80: case 0x10: case 0x30: case 0x50: case 0x70: case 0x90: case 0xB0: case 0xD0: case 0xF0:
+-        size=2; break;
+-    case 0x4C: case 0x20: case 0x6C: case 0x7C: size=3; break;
+-    case 0xEA: case 0xE8: case 0xCA: case 0xC8: case 0x88: case 0xAA: case 0xA8:
+-    case 0x8A: case 0x98: case 0xBA: case 0x9A: case 0x18: case 0x38: case 0x58:
+-    case 0x78: case 0xD8: case 0xF8: case 0xB8: case 0xF4: case 0x62: case 0x82:
+-    case 0x40: case 0xC2: case 0x02: case 0x22: case 0x42: case 0x60: case 0x54: case 0xD4: break;
+-    case 0x08: case 0x28: case 0x48: case 0x68: case 0x5A: case 0x7A: case 0xDA: case 0xFA: break;
+-    default: return Exit::unsupported;
+-    }
+-    const std::uint8_t lo=size>1 ? bus.fetch_code(s,static_cast<std::uint16_t>(s.pc+1)) : 0;
+-    const std::uint16_t word=size>2 ? lo | (bus.fetch_code(s,static_cast<std::uint16_t>(s.pc+2)) << 8) : lo;
+-    const std::uint8_t last=size>3 ? bus.fetch_code(s,static_cast<std::uint16_t>(s.pc+3)):0;
+-    std::uint16_t next=static_cast<std::uint16_t>(s.pc+size);
+-    if(data.op!=DataOp::none) execute_data(bus,s,data,lo,word,cycles);
+-    else if(rmw.op!=RmwOp::none) execute_rmw(bus,s,rmw,lo,word,cycles);
+-    else if(test_bytes) execute_test(bus,s,op,lo,word,last,next,cycles);
+-    else switch(op) {
+-    case 0x03: case 0x13: case 0x23:
+-        cycles=bus.write_vdc(s,op==3 ? 0:op==0x13 ? 2:3,lo); break;
+-    case 0x07: case 0x17: case 0x27: case 0x37: case 0x47: case 0x57: case 0x67: case 0x77:
+-    case 0x87: case 0x97: case 0xA7: case 0xB7: case 0xC7: case 0xD7: case 0xE7: case 0xF7: {
+-        const auto address=static_cast<std::uint16_t>(0x2000|lo);
+-        const auto value=bus.read(s,address);
+-        const auto mask=1U << ((op >> 4) & 7);
+-        bus.write(s,address,static_cast<std::uint8_t>(op & 0x80 ? value | mask : value & ~mask));
+-        cycles=7; break;
+-    }
+-    case 0x48: push(bus,s,s.a); cycles=3; break;
+-    case 0xDA: push(bus,s,s.x); cycles=3; break;
+-    case 0x5A: push(bus,s,s.y); cycles=3; break;
+-    case 0x08:
+-        // T is cleared before the status copy; the saved B bit is always set.
+-        push(bus,s,static_cast<std::uint8_t>((s.p | B) & ~T)); cycles=3; break;
+-    case 0x68: s.a=pop(bus,s); s.nz(s.a); cycles=4; break;
+-    case 0xFA: s.x=pop(bus,s); s.nz(s.x); cycles=4; break;
+-    case 0x7A: s.y=pop(bus,s); s.nz(s.y); cycles=4; break;
+-    case 0x28:
+-        // PLP restores T. Do not run the ordinary end-of-instruction clear.
+-        // B is a stack-status marker, not a persistent restored flag.
+-        s.p=static_cast<std::uint8_t>(pop(bus,s) & ~B); cycles=4; break;
+-    case 0xE8: ++s.x; s.nz(s.x); break;
+-    case 0xCA: --s.x; s.nz(s.x); break;
+-    case 0xC8: ++s.y; s.nz(s.y); break;
+-    case 0x88: --s.y; s.nz(s.y); break;
+-    case 0xAA: s.x=s.a; s.nz(s.x); break;
+-    case 0xA8: s.y=s.a; s.nz(s.y); break;
+-    case 0x8A: s.a=s.x; s.nz(s.a); break;
+-    case 0x98: s.a=s.y; s.nz(s.a); break;
+-    case 0xBA: s.x=s.sp; s.nz(s.x); break;
+-    case 0x9A: s.sp=s.x; break;
+-    case 0x18: s.p &= ~C; break;
+-    case 0x38: s.p |= C; break;
+-    case 0x58: s.p &= ~I; break;
+-    case 0x78: s.p |= I; break;
+-    case 0xD8: s.p &= ~D; break;
+-    case 0xF8: s.p |= D; break;
+-    case 0xB8: s.p &= ~V; break;
+-    case 0x62: s.a=0; break;
+-    case 0x82: s.x=0; break;
+-    case 0xC2: s.y=0; break;
+-    case 0x02: std::swap(s.x,s.y); cycles=3; break;
+-    case 0x22: std::swap(s.a,s.x); cycles=3; break;
+-    case 0x42: std::swap(s.a,s.y); cycles=3; break;
+-    case 0x53:
+-        for(unsigned bit=0; bit<8; ++bit) if(lo & (1U << bit)) s.mpr[bit]=s.a;
+-        if(lo) s.mpr_latch=s.a;
+-        cycles=5; break;
+-    case 0x43:
+-        if(lo) {
+-            unsigned combined=0;
+-            for(unsigned bit=0; bit<8; ++bit) if(lo & (1U << bit)) combined |= s.mpr[bit];
+-            s.mpr_latch=static_cast<std::uint8_t>(combined);
+-        }
+-        s.a=s.mpr_latch; cycles=4; break;
+-    case 0x4C: next=word; cycles=4; break;
+-    case 0x6C: case 0x7C: {
+-        const auto pointer=static_cast<std::uint16_t>(word+(op==0x7C ? s.x:0));
+-        const auto low=bus.read(s,pointer);
+-        const auto high=bus.read(s,static_cast<std::uint16_t>(pointer+1));
+-        next=static_cast<std::uint16_t>(low+256*high); cycles=7; break;
+-    }
+-    case 0x20:
+-        push(bus,s,static_cast<std::uint8_t>((next-1) >> 8));
+-        push(bus,s,static_cast<std::uint8_t>(next-1)); next=word; cycles=7; break;
+-    case 0x44:
+-        push(bus,s,static_cast<std::uint8_t>((next-1)>>8));
+-        push(bus,s,static_cast<std::uint8_t>(next-1));
+-        next=static_cast<std::uint16_t>(next+static_cast<std::int8_t>(lo)); cycles=8; break;
+-    case 0x40: {
+-        s.p=static_cast<std::uint8_t>(pop(bus,s)&~B);
+-        const auto low=pop(bus,s); const auto high=pop(bus,s);
+-        next=static_cast<std::uint16_t>(low|(unsigned(high)<<8)); cycles=7; ++s.rti_steps; break;
+-    }
+-    case 0x60: { auto low=pop(bus,s); next=static_cast<std::uint16_t>((low | (pop(bus,s) << 8))+1); cycles=7; break; }
+-    case 0x54: case 0xD4: cycles=3; break;
+-    case 0xEA: case 0xF4: break;
+-    default: {
+-        bool take=op==0x80;
+-        if(op==0x10) take=!(s.p&N); if(op==0x30) take=s.p&N;
+-        if(op==0x50) take=!(s.p&V); if(op==0x70) take=s.p&V;
+-        if(op==0x90) take=!(s.p&C); if(op==0xB0) take=s.p&C;
+-        if(op==0xD0) take=!(s.p&Z); if(op==0xF0) take=s.p&Z;
+-        if(take) { next=static_cast<std::uint16_t>(next+static_cast<std::int8_t>(lo)); cycles=4; }
+-    }
+-    }
+-    if(op==0xF4) s.p |= T; else if(op!=0x28 && op!=0x40) s.p &= ~T;
+-    s.pc=next;
+-    if(op==0x54 || op==0xD4) bus.retire_speed(s,op==0x54 ? 12:3,false);
+-    else bus.retire(s,cycles,false);
+-    return Exit::executed;
++Exit interpret_step(Bus&, Cpu&, std::uint64_t) {
++    throw Fault("CPU interpreter omitted from this native-only build");

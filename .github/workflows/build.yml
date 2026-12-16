@@ -118,4 +118,12 @@ jobs:
         shell: pwsh
         run: |
           $version = "v0.1.0-alpha.${{ github.run_number }}"
+          if ($env:GITHUB_REF -eq "refs/heads/main") {
+            $currentHead = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq ".object.sha"
+            if ($LASTEXITCODE -ne 0) { throw "Could not verify main before publishing $version" }
+            if ($currentHead.Trim() -ne "$env:GITHUB_SHA") {
+              Write-Host "A newer main commit superseded $version; keep verified workflow artifacts without publishing a stale release."
+              exit 0
+            }
+          }
           gh release create $version dist/PortTool-Windows-x64.zip dist/SHA256SUMS.txt --target "$env:GITHUB_SHA" --prerelease --title "Port Tool $version" --notes-file RELEASE_NOTES.md

@@ -147,6 +147,13 @@ class ARM64Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "segments"):
                 read_nro(path)
 
+    def test_headless_executable_uses_the_host_suffix(self):
+        from porttool.switch_arm64 import _build_executable
+        self.assertEqual(_build_executable("headless", "nt"), "game.exe")
+        self.assertEqual(_build_executable("headless", "posix"), "game")
+        self.assertEqual(_build_executable("windows", "posix"), "game.exe")
+        self.assertEqual(_build_executable("web", "nt"), "game.js")
+
     def test_verified_elf_recovery_compiles_without_claiming_gameplay(self):
         cc = shutil.which("cc") or shutil.which("clang")
         if not cc:

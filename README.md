@@ -80,13 +80,25 @@ title-specific test receipt can establish actual gameplay for a given build.
   callback for a caller-supplied host, not a full boot environment.
 - `porttool inspect-neogeo-program input.zip mapping.json`: exact-hash ZIP
   program mapping. No title-based auto-detection, BIOS, or complete runtime.
-- PC Engine has a separate headless static HuCard proof using an audited
-  [external SDK](https://github.com/rages4calm/pcenginerecomp/tree/a223161edb5f90c8441f024d1a3dd130e6811592).
-  It is not yet a built-in Port Tool backend.
+- `porttool build-pce-static`: audited local headless HuCard build. It needs
+  a pinned, separately installed SDK, reviewed seed map and ROM-read windows;
+  see the [strict PC Engine guide](docs/pce-static.md).
+- `porttool recover-sh2-leaf`, `porttool recover-ps2-entry`, and
+  `porttool recover-psp-entry`: bounded C source proofs for SH-2, R5900 and
+  fixed Allegrex inputs. `porttool inspect-dreamcast-elf` optionally emits a
+  strict SH-4 integer leaf. None supplies a complete console runtime.
+- `porttool diagnose-gba-startup`: bounded ARM startup diagnostics with explicit
+  ROM-read grants. Reports the next state boundary without exporting a game.
+- `porttool segacd-boot input.cue`: inspect reviewed Sega CD initial data-track
+  boot records from a supported CUE or Mode 1 image. Extract IP/SP locally only
+  after checking the reported SHA-256. The authored static dual-68000 fixture
+  is not a commercial disc boot or a full console runtime. See the
+  [Sega CD boot guide](docs/segacd-boot.md).
 
 Game Boy/Color and the standard Sega 8-bit/32X headers are identified by
-content. Sega CD, Saturn and Dreamcast checks recognize an initial data-track
-boot header, not every multi-track layout. For PlayStation discs the tool
+content. Optical-media probes do not support every multi-track layout.
+A separate Sega CD boot reader checks the first data track; Saturn and
+Dreamcast header probes alone do not verify disc boot. For PlayStation discs the tool
 reads a bounded ISO9660 boot layout (cooked or raw data sectors), not file
 extensions. Compressed, encrypted, malformed, or unsupported images still
 require an explicit validated loader. Input data stays local.

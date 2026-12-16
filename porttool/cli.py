@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import subprocess
 from .analysis import capabilities
 from .projects import Workspace
 from .operations import perform, run_task, verify_build
@@ -15,6 +16,7 @@ from .z80board import emit_z80_board
 from .snes import normalize_proven_mirrors
 from .neogeo import inspect_fixed_program
 from .genesis import recover_genesis
+from .segacd import inspect_segacd, extract_segacd
 from .sega8 import build_sega8
 from .switch_arm64 import recover as recover_switch, build as build_switch
 
@@ -46,6 +48,8 @@ def main(argv=None):
     p=commands.add_parser("review-import");p.add_argument("project_id");p.add_argument("packet",type=Path)
     p=commands.add_parser("reviews");p.add_argument("project_id")
     p=commands.add_parser("extract");p.add_argument("archive",type=Path);p.add_argument("member");p.add_argument("output",type=Path)
+    p=commands.add_parser("segacd-boot");p.add_argument("input",type=Path);p.add_argument("--layout",choices=["auto","cue","iso2048","raw2352"],default="auto")
+    p.add_argument("--output",type=Path);p.add_argument("--sha256")
     p=commands.add_parser("recover-genesis");p.add_argument("input",type=Path);p.add_argument("output",type=Path);p.add_argument("--compiler",type=Path,required=True);p.add_argument("--profile",type=Path,required=True);p.add_argument("--sha256",required=True)
     p=commands.add_parser("inspect-neogeo-program");p.add_argument("archive",type=Path);p.add_argument("recipe",type=Path)
     p=commands.add_parser("build-sega8");p.add_argument("input",type=Path);p.add_argument("output",type=Path);p.add_argument("--sha256",required=True);p.add_argument("--compiler",required=True);p.add_argument("--target",choices=["native","web"],default="web")
@@ -61,11 +65,21 @@ def main(argv=None):
     for name in ("recover-gb-startup", "recover-ps1-leaf", "build-snes-bootstrap", "build-gba-mode3", "recover-ps1-frame"):
         p=commands.add_parser(name);p.add_argument("input",type=Path);p.add_argument("output",type=Path)
     p=commands.add_parser("build-gb-web");p.add_argument("input",type=Path);p.add_argument("output",type=Path);p.add_argument("--compiler",default="zig")
+    for name in ("recover-psp-entry", "recover-ps2-entry", "recover-sh2-leaf"):
+        p=commands.add_parser(name);p.add_argument("input",type=Path);p.add_argument("output",type=Path)
+        if name=="recover-sh2-leaf":p.add_argument("--entry",type=lambda v:int(v,0),required=True)
+    p=commands.add_parser("inspect-dreamcast-elf");p.add_argument("input",type=Path);p.add_argument("--output",type=Path)
+    p=commands.add_parser("diagnose-gba-startup");p.add_argument("input",type=Path);p.add_argument("--grant-rom-read",type=_word_table,action="append",default=[]);p.add_argument("--node",default="node")
+    p=commands.add_parser("build-pce-static");p.add_argument("input",type=Path);p.add_argument("--out",type=Path,required=True);p.add_argument("--sdk",type=Path,required=True);p.add_argument("--seeds",type=Path,required=True);p.add_argument("--sha256",required=True);p.add_argument("--rom-range",type=_word_table,action="append",required=True);p.add_argument("--steps",type=int,default=100);p.add_argument("--python")
     p=commands.add_parser("serve");p.add_argument("--port",type=int,default=0);p.add_argument("--no-open",action="store_true")
     args=parser.parse_args(argv);log=lambda line:print(line,file=sys.stderr,flush=True)
     try:
         if args.command=="capabilities":result=capabilities()
         elif args.command=="extract":result={"output":str(extract_member(args.archive,args.member,args.output))}
+        elif args.command=="segacd-boot":
+            if (args.output is None)!=(args.sha256 is None):
+                raise ValueError("Extraction requires both --output and the reviewed --sha256")
+            result=inspect_segacd(args.input,args.layout) if args.output is None else extract_segacd(args.input,args.output,args.sha256,args.layout)
         elif args.command=="recover-genesis":result=recover_genesis(args.input,args.sha256,args.compiler,args.profile,args.output,log)
         elif args.command=="inspect-neogeo-program":result=inspect_fixed_program(args.archive,args.recipe)
         elif args.command=="build-sega8":result=build_sega8(args.input,args.sha256,args.output,args.target,args.compiler,entries=args.entry or [0],halt_resumes=args.halt_resume or [],sdl_include=args.sdl_include,sdl_library=args.sdl_library,sdl_runtime=args.sdl_runtime,log=log)
@@ -105,6 +119,42 @@ def main(argv=None):
         elif args.command=="build-snes-bootstrap":
             from .snes_static import build_snes_static
             result=build_snes_static(args.input,args.output)
+        elif args.command in ("recover-psp-entry","recover-ps2-entry"):
+            from .psp_fixed import recover_psp_fixed_entry_c
+            from .ps2_r5900 import recover_r5900_entry_c
+            from hashlib import sha256
+            with args.input.open("rb") as f:
+                data=f.read(8 * 1024 * 1024 + 1)
+            if len(data)>8 * 1024 * 1024:
+                raise ValueError("Sony fixed-entry recovery is bounded to 8 MiB")
+            psp=args.command=="recover-psp-entry"
+            source=(recover_psp_fixed_entry_c if psp else recover_r5900_entry_c)(data)
+            with args.output.open("x",encoding="utf-8",newline="\n") as f:
+                f.write(source)
+            result={"source_sha256":sha256(data).hexdigest(),"scope":"bounded fixed Allegrex ELF entry" if psp else "bounded fixed R5900 ELF entry","gameplay_verified":False}
+        elif args.command=="recover-sh2-leaf":
+            from .sh2 import MAX_IMAGE, emit_leaf
+            with args.input.open("rb") as f:
+                data=f.read(MAX_IMAGE+1)
+            source,result=emit_leaf(data,args.entry)
+            with args.output.open("x",encoding="utf-8",newline="\n") as f:
+                f.write(source)
+        elif args.command=="inspect-dreamcast-elf":
+            from .dreamcast import MAX_ELF, load_elf, recover_elf_leaf
+            with args.input.open("rb") as f:
+                data=f.read(MAX_ELF+1)
+            if args.output:
+                source,result=recover_elf_leaf(data)
+                with args.output.open("x",encoding="utf-8",newline="\n") as f:
+                    f.write(source)
+            else:
+                _,_,result=load_elf(data)
+        elif args.command=="diagnose-gba-startup":
+            from .arm7frame import diagnose_startup
+            result=diagnose_startup(args.input,args.grant_rom_read,args.node)
+        elif args.command=="build-pce-static":
+            from .pce_static import build_pce_static
+            result=build_pce_static(args.input,args.sha256,args.seeds,args.sdk,args.out,args.rom_range,steps=args.steps,python=args.python)
         else:
             workspace=Workspace(args.workspace)
             if args.command in (None,"serve"):
@@ -143,5 +193,5 @@ def main(argv=None):
                     result=reviews(project)
                 else:result=perform(project,args.command,{"target":getattr(args,"target","native")},log)
         print(json.dumps(result,indent=2,ensure_ascii=False));return 0
-    except (OSError,ValueError,RuntimeError) as error:
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
         print(f"Port Tool: {error}",file=sys.stderr);return 1

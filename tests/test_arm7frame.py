@@ -113,3 +113,32 @@ assert.deepEqual([...pixels.data.slice((origin+14)*4,(origin+14)*4+4)],[255,255,
             script=root/"run.cjs"
             script.write_text(validate,encoding="utf-8")
             subprocess.run(["node",str(script)],check=True)
+
+    @unittest.skipUnless(shutil.which("node"), "Node required")
+    def test_diagnostic_banked_stack_rom_grants_and_explicit_bx_boundary(self):
+        rom=authored_rom()
+        words={
+            0xc0:0xe3a00012, 0xc4:0xe129f000, 0xc8:0xe59fd070, # IRQ SP
+            0xcc:0xe3a0001f, 0xd0:0xe129f000, 0xd4:0xe59fd068, # system SP
+            0xd8:0xe59f0068, 0xdc:0xe3a01403, 0xe0:0xe4902004, # ROM load
+            0xe4:0xe4812004, 0xe8:0xe3a03403, 0xec:0xe4934000, # IWRAM store/load
+            0xf0:0xe1540002, 0xf4:0x1a000004,                  # mismatch branch
+            0xf8:0xe3a00012, 0xfc:0xe129f000,                  # reselect IRQ stack
+            0x100:0xe3a07041, 0x104:0xe12fff17,                # odd target is explicit stop
+            0x10c:0xe3a07045, 0x110:0xe12fff17,
+            0x140:0x03007f00, 0x144:0x03007fa0, 0x148:0x08000180, 0x180:0x12345678,
+        }
+        for address,word in words.items():
+            struct.pack_into("<I",rom,address,word)
+        from porttool.arm7frame import diagnose_startup
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"startup.gba"
+            path.write_bytes(rom)
+            denied=diagnose_startup(path,[])
+            self.assertEqual(denied["boundary"],"runtime-limit")
+            self.assertIn("outside reviewed grants",denied["message"])
+            receipt=diagnose_startup(path,[(0x08000180,0x08000184)])
+            self.assertEqual((receipt["boundary"],receipt["target"]),("indirect-bx",0x41))
+            self.assertEqual((receipt["cpu_mode"],receipt["sp"]),(0x12,0x03007f00))
+            self.assertEqual((receipt["rom_reads"],receipt["ram_writes"]),(1,1))
+            self.assertFalse(receipt["gameplay_verified"])
