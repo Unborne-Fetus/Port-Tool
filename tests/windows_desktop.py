@@ -40,46 +40,52 @@ async def main():
                     if await page.evaluate(expression):return
                     await asyncio.sleep(.2)
                 raise TimeoutError('Desktop condition did not become true: '+expression)
-            await page.goto(url);await wait('document.getElementById("modeBadge").textContent==="Local tool"')
-            await page.locator('#inputFile').set_input_files(source)
-            await wait('document.getElementById("projectName").textContent==="desktop-sample"')
-            await page.locator('[data-action="recover"]').click()
-            await wait('document.getElementById("jobState").textContent==="recover · succeeded"',120)
-            await page.locator('[data-action="build"][data-target="cpu"]').click()
-            await wait('document.getElementById("jobState").textContent==="build · succeeded"',120)
-            await page.locator('[data-action="build"][data-target="native"]').click()
-            await wait('document.getElementById("jobState").textContent==="build · failed"')
-            await page.locator('#handoffButton').click();await page.locator('#issueTitle').wait_for(state='visible')
-            assert 'runtime' in await page.locator('#issueObserved').input_value()
-            selected=out/'selected-source.c';selected_bytes=b'int example(void) { return 42; }\r\n';selected.write_bytes(selected_bytes)
-            await page.locator('#exchangeMessage').fill('Please inspect this one issue and the selected source file.')
-            await page.locator('#exchangeFiles').set_input_files(selected)
-            async with page.expect_download() as download:
-                await page.locator('#dialogDownload').click()
-            packet=out/"tested-exchange.porttool.json";await (await download.value).save_as(packet)
-            outgoing=json.loads(packet.read_text(encoding="utf-8"));handoff=outgoing['handoff']
-            (out/'tested-handoff.porttool.json').write_text(json.dumps(handoff))
-            assert handoff['build_status']['builds'][-1]['state']=='compiled'
-            assert handoff['build_status']['last_action']['state']=='failed'
-            assert handoff['repro_steps'] and handoff['test_steps'] and handoff['relevant_paths']
-            assert all(v is False for v in handoff['local_only'].values())
-            assert outgoing['files'][0]['content'].encode('utf-8')==selected_bytes
-            content='--- a/selected-source.c\n+++ b/selected-source.c\n@@ -1 +1 @@\n-old\n+proposed_only\n'
-            reply={**outgoing,'id':'f'*32,'direction':'to-local','handoff':None,'messages':[{'author':'codebot','text':'Review-only proposal from Code Bot.'}],'files':[{'path':'proposal.patch','content':content,'sha256':hashlib.sha256(content.encode()).hexdigest()}]}
-            reply_file=out/'desktop-return.porttool.json';reply_file.write_text(json.dumps(reply))
-            await page.locator('#reviewPacketFile').set_input_files(reply_file)
-            await wait('document.getElementById("reviewList").textContent.includes("Review-only proposal from Code Bot.")')
-            async with page.expect_download() as reviewed:
-                await page.locator('[data-review][data-file="0"]').click()
-            saved=out/'reviewed-proposal.patch';await (await reviewed.value).save_as(saved)
-            assert saved.read_bytes()==content.encode()
-            assert selected.read_bytes()==selected_bytes
-            assert not errors,errors
-            await page.screenshot(path=str(out/'desktop.png'),full_page=True)
-            await page.set_viewport_size({'width':390,'height':844})
-            assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Mobile view overflows'
-            await page.screenshot(path=str(out/'desktop-narrow.png'),full_page=True)
-            (out/'result.json').write_text(json.dumps({'packaged_app_launched':True,'bundled_recovery':True,'cpu_library_compiled':True,'missing_runtime_reproduced':True,'handoff_exported':True,'selected_files_exported':True,'reply_imported':True,'patch_downloaded_review_only':True,'source_unchanged':True,'page_errors':errors},indent=2))
+            try:
+                await page.goto(url);await wait('document.getElementById("modeBadge").textContent==="Local tool"')
+                await page.locator('#inputFile').set_input_files(source)
+                await wait('document.getElementById("projectName").textContent==="desktop-sample"')
+                await page.locator('[data-tab="build"]').click()
+                await page.locator('[data-action="recover"]').click()
+                await wait('document.getElementById("jobState").textContent==="recover · succeeded"',120)
+                await page.locator('[data-action="build"][data-target="cpu"]').click()
+                await wait('document.getElementById("jobState").textContent==="build · succeeded"',120)
+                await page.locator('[data-action="build"][data-target="native"]').click()
+                await wait('document.getElementById("jobState").textContent==="build · failed"')
+                await page.locator('#handoffButton').click();await page.locator('#issueTitle').wait_for(state='visible')
+                assert 'runtime' in await page.locator('#issueObserved').input_value()
+                selected=out/'selected-source.c';selected_bytes=b'int example(void) { return 42; }\r\n';selected.write_bytes(selected_bytes)
+                await page.locator('#exchangeMessage').fill('Please inspect this one issue and the selected source file.')
+                await page.locator('#exchangeFiles').set_input_files(selected)
+                async with page.expect_download() as download:
+                    await page.locator('#dialogDownload').click()
+                packet=out/"tested-exchange.porttool.json";await (await download.value).save_as(packet)
+                outgoing=json.loads(packet.read_text(encoding="utf-8"));handoff=outgoing['handoff']
+                (out/'tested-handoff.porttool.json').write_text(json.dumps(handoff))
+                assert handoff['build_status']['builds'][-1]['state']=='compiled'
+                assert handoff['build_status']['last_action']['state']=='failed'
+                assert handoff['repro_steps'] and handoff['test_steps'] and handoff['relevant_paths']
+                assert all(v is False for v in handoff['local_only'].values())
+                assert outgoing['files'][0]['content'].encode('utf-8')==selected_bytes
+                content='--- a/selected-source.c\n+++ b/selected-source.c\n@@ -1 +1 @@\n-old\n+proposed_only\n'
+                reply={**outgoing,'id':'f'*32,'direction':'to-local','handoff':None,'messages':[{'author':'codebot','text':'Review-only proposal from Code Bot.'}],'files':[{'path':'proposal.patch','content':content,'sha256':hashlib.sha256(content.encode()).hexdigest()}]}
+                reply_file=out/'desktop-return.porttool.json';reply_file.write_text(json.dumps(reply))
+                await page.locator('#reviewPacketFile').set_input_files(reply_file)
+                await wait('document.getElementById("reviewList").textContent.includes("Review-only proposal from Code Bot.")')
+                async with page.expect_download() as reviewed:
+                    await page.locator('[data-review][data-file="0"]').click()
+                saved=out/'reviewed-proposal.patch';await (await reviewed.value).save_as(saved)
+                assert saved.read_bytes()==content.encode()
+                assert selected.read_bytes()==selected_bytes
+                assert not errors,errors
+                await page.screenshot(path=str(out/'desktop.png'),full_page=True)
+                await page.set_viewport_size({'width':390,'height':844})
+                assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Mobile view overflows'
+                await page.screenshot(path=str(out/'desktop-narrow.png'),full_page=True)
+                (out/'result.json').write_text(json.dumps({'packaged_app_launched':True,'bundled_recovery':True,'cpu_library_compiled':True,'missing_runtime_reproduced':True,'handoff_exported':True,'selected_files_exported':True,'reply_imported':True,'patch_downloaded_review_only':True,'source_unchanged':True,'page_errors':errors},indent=2))
+            except Exception as error:
+                await page.screenshot(path=str(out/'failure.png'),full_page=True)
+                (out/'failure.txt').write_text(str(error).replace(url,'[local session]')+'\nPage errors: '+json.dumps(errors))
+                raise
             await browser.close()
             print('Packaged desktop app: upload, recovery, CPU build, known failure, and handoff export passed.')
     finally:
