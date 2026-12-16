@@ -7,6 +7,7 @@ import shutil
 import struct
 import tempfile
 import unittest
+import subprocess
 
 from porttool.formats import probe
 from porttool.homebrew import recover, build
@@ -16,6 +17,23 @@ from portable_fixture import ds_game, homebrew_fixture
 
 
 class HomebrewTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('PORTTOOL_CALLBACK_WASM') and shutil.which('node'),'set PORTTOOL_CALLBACK_WASM to a trusted WASM Clang')
+    def test_optimized_wasm_handles_high_guest_addresses(self):
+        # SH4 RAM/VRAM addresses exceed INT32_MAX. Convert their checked byte
+        # offsets before doing pointer arithmetic; native 64-bit success alone
+        # did not detect the previous WebAssembly overflow/optimizer failure.
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);data,profile=homebrew_fixture('dreamcast');source=root/'input';source.write_bytes(data);port=root/'port'
+            recover(source,port,hashlib.sha256(data).hexdigest(),profile);build(port,'web',os.environ['PORTTOOL_CALLBACK_WASM'])
+            script='''const fs=require('fs'),assert=require('assert/strict');(async()=>{
+const e=(await WebAssembly.instantiate(fs.readFileSync(process.argv[1]),{})).instance.exports;
+assert.equal(e.pt_init(),1);const step=key=>assert.equal(e.pt_step(key,0,0,0),1);
+const pixel=x=>new Uint32Array(e.memory.buffer,e.pt_pixels(),320*240)[96*320+x]&0xffffff;
+step(0);assert.equal(pixel(16),0x00ff00);step(16);assert.equal(pixel(16),0);assert.equal(pixel(17),0x00ff00);
+for(let i=0;i<47;i++)step(16);assert.equal(pixel(64),0x00ffff);
+})().catch(error=>{console.error(error);process.exitCode=1});'''
+            subprocess.run(['node','-e',script,str(port/'game.wasm')],check=True,capture_output=True,text=True)
+
     @unittest.skipUnless(shutil.which('cc') or os.name=='nt','native compiler unavailable')
     def test_runtime_rejects_code_writes_unknown_io_and_abi_writes_to_text(self):
         cases=[]

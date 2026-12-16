@@ -33,10 +33,10 @@ static uint32_t bus_address(Cpu*s,uint32_t a){
 }
 static unsigned char *ram_at(uint32_t a,unsigned w){
  if(PLATFORM==8&&a>=0x0c000000u&&a<0x0c400000u)a|=0x80000000u;
- if(a>=RAM_BASE&&a-RAM_BASE<=RAM_SPAN-w)return machine.ram+a-RAM_BASE;
- if(PLATFORM==1&&a>=0x037f8000u&&a-0x037f8000u<=0x18000u-w)return machine.wram+a-0x037f8000u;
- if(PLATFORM==6){if(a>=0x26000000u&&a<0x26040000u)a-=0x20000000u;if(a>=0x06000000u&&a-0x06000000u<=sizeof(machine.wram)-w)return machine.wram+a-0x06000000u;}
- if(PLATFORM==4){if(a<=0x80000u-w)return machine.vram+0x80000+a;if(a>=0x200000u&&a-0x200000u<=sizeof(machine.wram)-w)return machine.wram+a-0x200000u;if(a>=0x080000u&&a-0x080000u<=sizeof(machine.wram)-w)return machine.wram+a-0x080000u;}
+ if(a>=RAM_BASE&&a-RAM_BASE<=RAM_SPAN-w)return machine.ram+(a-RAM_BASE);
+ if(PLATFORM==1&&a>=0x037f8000u&&a-0x037f8000u<=0x18000u-w)return machine.wram+(a-0x037f8000u);
+ if(PLATFORM==6){if(a>=0x26000000u&&a<0x26040000u)a-=0x20000000u;if(a>=0x06000000u&&a-0x06000000u<=sizeof(machine.wram)-w)return machine.wram+(a-0x06000000u);}
+ if(PLATFORM==4){if(a<=0x80000u-w)return machine.vram+0x80000+a;if(a>=0x200000u&&a-0x200000u<=sizeof(machine.wram)-w)return machine.wram+(a-0x200000u);if(a>=0x080000u&&a-0x080000u<=sizeof(machine.wram)-w)return machine.wram+(a-0x080000u);}
  return 0;
 }
 static int text_at(uint32_t a,unsigned w){for(unsigned i=0;i<IMAGE_COUNT;i++)if(images[i].size>=w&&a>=images[i].base&&a-images[i].base<=images[i].size-w)return (int)i+1;return 0;}
@@ -48,7 +48,7 @@ static unsigned char *writable_buffer(Cpu*s,uint32_t a,unsigned n){
 }
 static const unsigned char *readable_buffer(Cpu*s,uint32_t a,unsigned n){
  if(!n||n>RAM_SIZE)return 0;a=bus_address(s,a);int i=text_at(a,n);
- if(i)return images[i-1].data+a-images[i-1].base;
+ if(i)return images[i-1].data+(a-images[i-1].base);
  for(unsigned j=0;j<IMAGE_COUNT;j++)if((uint64_t)a+n>images[j].base&&(uint64_t)a<(uint64_t)images[j].base+images[j].size)return 0;
  return n<=RAM_SPAN?ram_at(a,n):0;
 }
@@ -57,26 +57,26 @@ static uint32_t rd(Cpu*s,uint32_t a,unsigned w){
  if(s->failed)return 0;
  if((w!=1&&w!=2&&w!=4)||(a&(w-1))){fail(s,"Unaligned or invalid bus read");return 0;}
  a=bus_address(s,a);
- int text=text_at(a,w);if(text)return raw_read(images[text-1].data+a-images[text-1].base,w,BIG_ENDIAN_GUEST);
+ int text=text_at(a,w);if(text)return raw_read(images[text-1].data+(a-images[text-1].base),w,BIG_ENDIAN_GUEST);
  unsigned char*p=ram_at(a,w);if(p)return raw_read(p,w,BIG_ENDIAN_GUEST);
  if(PLATFORM==1){
   if(a==0x04000130u&&w==2)return ds_buttons();
   if(a==0x04000136u&&w==2)return (machine.touch_down?0u:64u)|3u;
   if(a==0x040001c2u&&w==1)return machine.spi_result;
   if(a==0x040001c0u&&w==2)return raw_read(machine.io+0x1c0,2,0)&~0x80u;
-  if(a>=0x06800000u&&a-0x06800000u<=VRAM_SIZE-w)return raw_read(machine.vram+a-0x06800000u,w,0);
-  if(a>=0x06200000u&&a-0x06200000u<=0x20000u-w)return raw_read(machine.vram+0x40000u+a-0x06200000u,w,0);
+  if(a>=0x06800000u&&a-0x06800000u<=VRAM_SIZE-w)return raw_read(machine.vram+(a-0x06800000u),w,0);
+  if(a>=0x06200000u&&a-0x06200000u<=0x20000u-w)return raw_read(machine.vram+0x40000u+(a-0x06200000u),w,0);
  }else if(PLATFORM==6&&((a>=0x20004020u&&a-0x20004020u<=16u-w)||(a>=0xa15120u&&a-0xa15120u<=16u-w))){return raw_read(machine.io+0x400+(a&15),w,1);
- }else if(PLATFORM==6&&a>=0x20004100u&&a-0x20004100u<=12u-w){return raw_read(machine.io+0x100+a-0x20004100u,w,1);
+ }else if(PLATFORM==6&&a>=0x20004100u&&a-0x20004100u<=12u-w){return raw_read(machine.io+0x100+(a-0x20004100u),w,1);
  }else if(PLATFORM==7&&a>=0x20100021u&&a<=0x20100061u&&w==1&&(a&1)){return machine.io[0x200+(a-0x20100021u)/2];
  }else if(PLATFORM==7&&a==0x20100063u&&w==1){return 0;
- }else if(PLATFORM==8&&a>=0xa05f6c00u&&a-0xa05f6c00u<=0x20u-w){return raw_read(machine.io+0x200+a-0xa05f6c00u,w,0);
- }else if(PLATFORM==8&&a>=0xa05f8044u&&a-0xa05f8044u<=0x40u-w){return raw_read(machine.io+a-0xa05f8044u,w,0);
+ }else if(PLATFORM==8&&a>=0xa05f6c00u&&a-0xa05f6c00u<=0x20u-w){return raw_read(machine.io+0x200+(a-0xa05f6c00u),w,0);
+ }else if(PLATFORM==8&&a>=0xa05f8044u&&a-0xa05f8044u<=0x40u-w){return raw_read(machine.io+(a-0xa05f8044u),w,0);
  }else if(PLATFORM==5&&a==0x300000u&&w==1){unsigned b=255;const unsigned map[8]={6,7,5,4,0,1,8,9};for(unsigned i=0;i<8;i++)if(machine.buttons&(1u<<map[i]))b&=~(1u<<i);return b;
  }else if(PLATFORM==11&&a==0x1000u&&w==1){unsigned b=15;const unsigned dirs[4]={6,4,7,5},buttons[4]={0,1,2,3};const unsigned*map=machine.pce_joy_select?dirs:buttons;for(unsigned i=0;i<4;i++)if(machine.buttons&(1u<<map[i]))b&=~(1u<<i);return b|0x30;
  }else if(PLATFORM==11&&a==0&&w==1){return 0;
  }else if(PLATFORM==9&&a==0x1000a000u&&w==4){return 0;
- }else if(PLATFORM==10&&a>=0x04000000u&&a-0x04000000u<=VRAM_SIZE-w){return raw_read(machine.vram+a-0x04000000u,w,0);
+ }else if(PLATFORM==10&&a>=0x04000000u&&a-0x04000000u<=VRAM_SIZE-w){return raw_read(machine.vram+(a-0x04000000u),w,0);
  }else if(PLATFORM==3||PLATFORM==4||PLATFORM==6){
   if(a==0xa10003u&&w==1){unsigned b=0x3fu;const unsigned high[6]={6,7,5,4,1,0},low[6]={6,7,31,31,0,3};const unsigned*map=machine.pad_th?high:low;
    for(unsigned i=0;i<6;i++)if(map[i]==31||machine.buttons&(1u<<map[i]))b&=~(1u<<i);return b|(machine.pad_th?64u:0);}
@@ -144,16 +144,16 @@ static void wr(Cpu*s,uint32_t a,unsigned w,uint32_t v){
  if(PLATFORM==1){
   if(a==0x040001c2u&&w==1){if((raw_read(machine.io+0x1c0,2,0)&0x8b00)!=0x8a00){fail(s,"Touch ADC needs enabled, held SPI device 2");return;}if(v&128){if(v!=0xd0&&v!=0x90){fail(s,"Unsupported touch ADC command");return;}machine.spi_command=v;machine.spi_phase=0;machine.spi_result=0;}else{unsigned value=(machine.spi_command&0x70)==0x50?machine.touch_x*16u:machine.touch_y*16u;machine.spi_result=machine.spi_phase==0?value>>5:machine.spi_phase==1?(value<<3)&255:0;machine.spi_phase++;}return;}
   if(a==0x04000304u&&w==2&&s->id==1){machine.audio_power=v;return;}
-  if((a==0x04000000u&&w==4)||(a>=0x04000240u&&a<=0x04000243u&&w==1)||(a==0x04000304u&&w==2)||(a==0x040001c0u&&w==2)||(a>=0x04000400u&&a-0x04000400u<=16u-w)||(a==0x04000500u&&w==2)){raw_write(machine.io+a-0x04000000u,w,v,0);return;}
-  if((a==0x04001000u&&w==4)||(a==0x0400100cu&&w==2)||(a>=0x04001020u&&a-0x04001020u<=16u-w)){raw_write(machine.io+0x800u+a-0x04001000u,w,v,0);return;}
-  if(a>=0x06800000u&&a-0x06800000u<=VRAM_SIZE-w){raw_write(machine.vram+a-0x06800000u,w,v,0);return;}
-  if(a>=0x06200000u&&a-0x06200000u<=0x20000u-w){raw_write(machine.vram+0x40000u+a-0x06200000u,w,v,0);return;}
+  if((a==0x04000000u&&w==4)||(a>=0x04000240u&&a<=0x04000243u&&w==1)||(a==0x04000304u&&w==2)||(a==0x040001c0u&&w==2)||(a>=0x04000400u&&a-0x04000400u<=16u-w)||(a==0x04000500u&&w==2)){raw_write(machine.io+(a-0x04000000u),w,v,0);return;}
+  if((a==0x04001000u&&w==4)||(a==0x0400100cu&&w==2)||(a>=0x04001020u&&a-0x04001020u<=16u-w)){raw_write(machine.io+0x800u+(a-0x04001000u),w,v,0);return;}
+  if(a>=0x06800000u&&a-0x06800000u<=VRAM_SIZE-w){raw_write(machine.vram+(a-0x06800000u),w,v,0);return;}
+  if(a>=0x06200000u&&a-0x06200000u<=0x20000u-w){raw_write(machine.vram+0x40000u+(a-0x06200000u),w,v,0);return;}
  }else if(PLATFORM==6&&((a>=0x20004020u&&a-0x20004020u<=16u-w)||(a>=0xa15120u&&a-0xa15120u<=16u-w))){raw_write(machine.io+0x400+(a&15),w,v,1);return;
- }else if(PLATFORM==6&&a>=0x20004100u&&a-0x20004100u<=12u-w){raw_write(machine.io+0x100+a-0x20004100u,w,v,1);return;
- }else if(PLATFORM==6&&a>=0x24000000u&&a-0x24000000u<=0x20000u-w){raw_write(machine.vram+a-0x24000000u,w,v,1);return;
+ }else if(PLATFORM==6&&a>=0x20004100u&&a-0x20004100u<=12u-w){raw_write(machine.io+0x100+(a-0x20004100u),w,v,1);return;
+ }else if(PLATFORM==6&&a>=0x24000000u&&a-0x24000000u<=0x20000u-w){raw_write(machine.vram+(a-0x24000000u),w,v,1);return;
  }else if(PLATFORM==7){
-  if(a>=0x25e00000u&&a-0x25e00000u<=0x80000u-w){raw_write(machine.vram+a-0x25e00000u,w,v,1);return;}
-  if(a>=0x25f80000u&&a-0x25f80000u<=0x100u-w){raw_write(machine.io+a-0x25f80000u,w,v,1);return;}
+  if(a>=0x25e00000u&&a-0x25e00000u<=0x80000u-w){raw_write(machine.vram+(a-0x25e00000u),w,v,1);return;}
+  if(a>=0x25f80000u&&a-0x25f80000u<=0x100u-w){raw_write(machine.io+(a-0x25f80000u),w,v,1);return;}
   if(a>=0x20100001u&&a<=0x2010001fu&&w==1&&(a&1)){
    machine.io[0x300+(a-0x20100001u)/2]=v;
    if(a==0x2010001fu){if(v!=0x10||machine.io[0x300]!=0||machine.io[0x301]!=8||machine.io[0x302]!=0xf0){fail(s,"Unsupported SMPC INTBACK request");return;}
@@ -163,9 +163,9 @@ static void wr(Cpu*s,uint32_t a,unsigned w,uint32_t v){
   }
   if(a==0x20100063u&&w==1&&v==1)return;
  }else if(PLATFORM==8){
-  if(a>=0xa5000000u&&a-0xa5000000u<=VRAM_SIZE-w){raw_write(machine.vram+a-0xa5000000u,w,v,0);return;}
-  if(a>=0xa05f8044u&&a-0xa05f8044u<=0x40u-w){raw_write(machine.io+a-0xa05f8044u,w,v,0);return;}
-  if(a>=0xa05f6c00u&&a-0xa05f6c00u<=0x20u-w){raw_write(machine.io+0x200+a-0xa05f6c00u,w,v,0);if(a==0xa05f6c18u&&v==1)maple_dma(s);return;}
+  if(a>=0xa5000000u&&a-0xa5000000u<=VRAM_SIZE-w){raw_write(machine.vram+(a-0xa5000000u),w,v,0);return;}
+  if(a>=0xa05f8044u&&a-0xa05f8044u<=0x40u-w){raw_write(machine.io+(a-0xa05f8044u),w,v,0);return;}
+  if(a>=0xa05f6c00u&&a-0xa05f6c00u<=0x20u-w){raw_write(machine.io+0x200+(a-0xa05f6c00u),w,v,0);if(a==0xa05f6c18u&&v==1)maple_dma(s);return;}
  }else if(PLATFORM==11){
   if(w!=1){fail(s,"HuC6280 peripherals require byte accesses");return;}
   if(a==0){machine.pce_vdc_select=v&31;return;}
@@ -182,14 +182,14 @@ static void wr(Cpu*s,uint32_t a,unsigned w,uint32_t v){
   if(a==0x804){if(v&64){fail(s,"PSG direct D/A is unsupported");return;}machine.pce_control=v;if(!(v&128))machine.pce_wave_index=0;return;}
   if(a==0x806&&!(machine.pce_control&128)){machine.pce_wave[machine.pce_wave_index++&31]=v&31;return;}
  }else if(PLATFORM==9){
-  if(a>=0x1000a000u&&a-0x1000a000u<=0x30u-w){raw_write(machine.io+0x200+a-0x1000a000u,w,v,0);if(a==0x1000a000u){if(v!=0x101u){fail(s,"Only GIF normal-mode DMA is supported");return;}gif_dma(s);}return;}
+  if(a>=0x1000a000u&&a-0x1000a000u<=0x30u-w){raw_write(machine.io+0x200+(a-0x1000a000u),w,v,0);if(a==0x1000a000u){if(v!=0x101u){fail(s,"Only GIF normal-mode DMA is supported");return;}gif_dma(s);}return;}
   if(a==0x1000e000u&&w==4&&v==1)return;
- }else if(PLATFORM==10&&a>=0x04000000u&&a-0x04000000u<=VRAM_SIZE-w){raw_write(machine.vram+a-0x04000000u,w,v,0);return;
+ }else if(PLATFORM==10&&a>=0x04000000u&&a-0x04000000u<=VRAM_SIZE-w){raw_write(machine.vram+(a-0x04000000u),w,v,0);return;
  }else if(PLATFORM==5){
   if(a==0x3c0000u&&w==2){machine.ng_address=v&65535;return;}
   if(a==0x3c0002u&&w==2){raw_write(machine.vram+2*machine.ng_address,2,v,1);machine.ng_address=(machine.ng_address+machine.ng_modulo)&65535;return;}
   if(a==0x3c0004u&&w==2){machine.ng_modulo=v;return;}
-  if(a>=0x400000u&&a-0x400000u<=0x2000u-w){raw_write(machine.vram+0x40000+a-0x400000u,w,v,1);return;}
+  if(a>=0x400000u&&a-0x400000u<=0x2000u-w){raw_write(machine.vram+0x40000+(a-0x400000u),w,v,1);return;}
   if(a==0x3a001bu&&w==1)return;
  }else if(PLATFORM==3||PLATFORM==4||PLATFORM==6){
   if(a==0xa10009u&&w==1&&v==0x40)return;

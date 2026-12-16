@@ -97,7 +97,7 @@ def windows(port,platform,scratch):
         state.unlink(missing_ok=True)
 
 
-def browser(port,platform,scratch,chromium):
+def browser(port,platform,scratch,chromium,url=None):
     from playwright.sync_api import sync_playwright
     profile=scratch/'browser-profile';profile.mkdir()
     try:
@@ -105,10 +105,13 @@ def browser(port,platform,scratch,chromium):
             context=pw.chromium.launch_persistent_context(str(profile),executable_path=chromium,headless=True,args=['--no-sandbox','--autoplay-policy=no-user-gesture-required'])
             page=context.new_page();errors=[];requests=[];page.on('pageerror',lambda error:errors.append(str(error)));page.on('request',lambda req:requests.append(req.url))
             def start():
-                page.click('#start');page.wait_for_function('window.portToolPlayer?.running');page.evaluate('portToolPlayer.pause()');page.evaluate('portToolPlayer.step()')
+                page.click('#start');page.wait_for_function('window.portToolPlayer?.running||/^(Could not start|Game stopped):/.test(document.querySelector("#status").textContent)',polling=50)
+                assert page.evaluate('portToolPlayer.running'),page.locator('#status').inner_text()
+                page.evaluate('portToolPlayer.pause()');page.evaluate('portToolPlayer.step()')
             def pixel(x,y):return page.evaluate('([x,y])=>Array.from(document.querySelector("canvas").getContext("2d").getImageData(x,y,1,1).data).slice(0,3)',[x,y])
             def advance(n=1):page.evaluate('(n)=>{for(let i=0;i<n;i++)portToolPlayer.step()}',n)
-            page.goto((port/'index.html').as_uri());start();initial=page.evaluate('portToolPlayer.module.pt_hash()')
+            navigation=url or (port/'index.html').as_uri()
+            page.goto(navigation);start();initial=page.evaluate('portToolPlayer.module.pt_hash()')
             assert pixel(16,96)==[0,255,0] and pixel(64,96)==[255,0,0]
             page.click('#save');page.wait_for_function('document.querySelector("#status").textContent==="Saved locally in this browser."')
             delta=8 if platform in ('neogeo','pce') else 1
@@ -127,9 +130,9 @@ def browser(port,platform,scratch,chromium):
             page.reload();start();page.keyboard.down('ArrowRight');advance();page.keyboard.up('ArrowRight');assert page.evaluate('portToolPlayer.module.pt_hash()')!=initial
             page.click('#load');page.wait_for_function('document.querySelector("#status").textContent==="Loaded local state."');assert page.evaluate('portToolPlayer.module.pt_hash()')==initial
             assert not errors,errors
-            assert all(url.startswith('file:') for url in requests),requests
+            assert all(request==navigation or request==navigation.rsplit('/',1)[0]+'/favicon.ico' for request in requests),requests
             context.close()
-            return dict(single_file_player_launched=True,no_rom_picker_or_external_requests=True,canvas_matches_guest_graphics=True,
+            return dict(single_file_player_launched=True,file_scheme_opened=url is None,no_rom_picker_or_external_requests=True,canvas_matches_guest_graphics=True,
                         keyboard_moves_guest_player=True,guest_goal_changes_color=True,indexeddb_snapshot_survives_reload=True,
                         ds_touch_draws_from_arm7_adc=platform=='nds',web_audio_buffers_queued=audio,physical_audio_listened=False)
     finally:shutil.rmtree(profile,ignore_errors=True)
@@ -139,17 +142,30 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--target',choices=['windows','web'],required=True);parser.add_argument('--scratch',type=Path,required=True)
     parser.add_argument('--receipts',type=Path,required=True);parser.add_argument('--compiler');parser.add_argument('--chromium')
+    parser.add_argument('--http',action='store_true',help='Use loopback HTTP for browsers whose managed policy blocks file URLs; CI defaults to direct file URLs')
     parser.add_argument('--platform',choices=PLATFORMS,action='append')
     args=parser.parse_args();scratch=args.scratch.resolve();receipts=args.receipts.resolve()
     if scratch.is_relative_to(ROOT) or ROOT.is_relative_to(scratch) or receipts.is_relative_to(scratch):raise ValueError('Keep game scratch separate from repository and metadata receipts')
     scratch.mkdir(parents=True,exist_ok=True);receipts.mkdir(parents=True,exist_ok=True)
+    origin=None
+    if args.http:
+        import atexit,functools,http.server,threading
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self,*args):pass
+        server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Quiet,directory=str(scratch)))
+        threading.Thread(target=server.serve_forever,daemon=True).start();atexit.register(server.server_close);origin=f'http://127.0.0.1:{server.server_port}'
     for platform in args.platform or PLATFORMS:
         local=scratch/platform
         if local.exists():raise ValueError('Use a new proof scratch directory')
         local.mkdir();data,profile=homebrew_fixture(platform);source=local/'authored.input';source.write_bytes(data);port=local/'port'
         (local/'reviewed-profile.json').write_text(json.dumps(profile,indent=2)+'\n')
         recovery=recover(source,port,hashlib.sha256(data).hexdigest(),profile);result=build(port,args.target,args.compiler)
-        checks=windows(port,platform,local) if args.target=='windows' else browser(port,platform,local,args.chromium)
+        checks=windows(port,platform,local) if args.target=='windows' else browser(port,platform,local,args.chromium,origin+f'/{platform}/port/index.html' if origin else None)
+        if platform not in AUDIO:audio='Fixture is silent; console audio remains unverified'
+        elif args.target=='web':audio='Guest PCM/PSG produced and real WebAudio buffers queued; physical sound not listened to'
+        elif checks['audio_device_opened'] and checks['audio_buffers_queued']:
+            audio='Guest PCM/PSG produced and WinMM buffers queued; physical sound not listened to'
+        else:audio='Guest PCM/PSG produced; no Windows audio device opened, so WinMM playback remains unverified'
         receipt=dict(schema='porttool.console-proof/1',platform=platform,target=args.target,
                      input_sha256=recovery['input_sha256'],build_id=result['build_id'],artifact_sha256=result['sha256'],
                      input_provenance='Original assembly; Genesis runs a reset-entry cartridge loop, others use the documented entry/ABI context. Physical console boot not tested',
@@ -157,8 +173,9 @@ def main():
                      cpu_interpreter=False,analyzed=True,recovered=True,compiled=True,launched=True,gameplay_tested=True,
                      general_console_compatibility=False,boot_environment=False,checks=checks,scope=recovery['scope'],limits=recovery['limits'],
                      saves='Build-bound local host snapshot; not a console save file',
-                     audio='Guest PCM/PSG produced and host queue tested; physical sound not listened to' if platform in AUDIO else 'Fixture is silent; console audio remains unverified',
-                     repro=['Generate the original fixture locally from tests/portable_fixture.py',
+                     audio=audio,
+                     repro=[f'python scripts/verify_console_homebrew.py --target {args.target} --platform {platform} --scratch NEW_PRIVATE_DIRECTORY --receipts METADATA_DIRECTORY'+(' --compiler WASM_CLANG' if args.target=='web' else ' --compiler clang'),
+                            'The verifier generates the original fixture and reviewed profile from tests/portable_fixture.py in private scratch',
                             'recompile-homebrew LOCAL_INPUT NEW_PRIVATE_PORT --sha256 REVIEWED_SHA --profile LOCAL_PROFILE.json',
                             f'build-homebrew NEW_PRIVATE_PORT --target {args.target}',
                             'Start player, move Right from x=16 to x=64; expect yellow goal; save, move, load, expect original frame'])

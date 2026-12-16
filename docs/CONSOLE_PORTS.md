@@ -107,6 +107,17 @@ there were no external requests. PCM generation and host queue submission
 are separate from listening to physical audio, which is not claimed.
 
 `.github/workflows/console-homebrew.yml` runs Windows first, then the browser.
+It also runs `scripts/verify_existing_players.py` against the six pre-existing
+players, checking actual Canvas output and keyboard input rather than only
+running their generated code in Node. These older players do not gain Windows
+or save support from that browser regression check.
+
+The default new-player proof opens `index.html` directly using `file:`. For a
+managed browser that blocks all file URLs, the verifier's optional `--http`
+uses a temporary loopback-only server. Such a receipt records
+`file_scheme_opened: false`; it is not direct-file evidence. CI retains the
+default direct-file test. No browser policy is disabled or modified.
+
 It uploads JSON metadata only and removes private game scratch. Receipts have
 separate analyzed/recovered/compiled/launched/gameplay fields, exact scope and
 limits, a build identity, and `general_console_compatibility: false`.

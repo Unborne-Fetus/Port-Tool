@@ -10,6 +10,7 @@ on:
       - 'porttool/nds.py'
       - 'porttool/templates/portable/**'
       - 'scripts/verify_console_homebrew.py'
+      - 'scripts/verify_existing_players.py'
       - 'tests/portable_fixture.py'
       - 'tests/test_homebrew.py'
 permissions:
@@ -61,7 +62,11 @@ jobs:
       - run: python -m pip install -e . playwright==1.66.0
       - run: python -m playwright install --with-deps chromium
       - name: Exercise single-file players, actual Canvas/keyboard and persistent saves
-        run: python scripts/verify_console_homebrew.py --target web --compiler "$(dirname "$(command -v emcc)")/../bin/clang" --scratch "$RUNNER_TEMP/console-private" --receipts console-proof
+        run: |
+          export PORTTOOL_CALLBACK_WASM="$(dirname "$(command -v emcc)")/../bin/clang"
+          PYTHONPATH=tests python -m unittest test_homebrew.HomebrewTests.test_optimized_wasm_handles_high_guest_addresses -v
+          python scripts/verify_console_homebrew.py --target web --compiler "$PORTTOOL_CALLBACK_WASM" --scratch "$RUNNER_TEMP/console-private" --receipts console-proof
+          python scripts/verify_existing_players.py --compiler "$PORTTOOL_CALLBACK_WASM" --scratch "$RUNNER_TEMP/console-private-existing" --receipts console-proof
       - name: Publish metadata only
         if: always()
         uses: actions/upload-artifact@v4
@@ -71,4 +76,4 @@ jobs:
           if-no-files-found: warn
       - name: Remove all local game files and browser saves
         if: always()
-        run: rm -rf "$RUNNER_TEMP/console-private"
+        run: rm -rf "$RUNNER_TEMP/console-private" "$RUNNER_TEMP/console-private-existing"
