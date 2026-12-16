@@ -35,11 +35,12 @@ jobs:
         run: |
           python scripts/verify_switch_homebrew.py --target windows --title 2048 --scratch "$env:RUNNER_TEMP/switch-local-second" --sdk "$env:RUNNER_TEMP/switch-local/sdk" --receipt switch-proof/windows-2048.json
       - name: Publish metadata only
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: Switch-Windows-Verification
           path: switch-proof/*.json
-          if-no-files-found: error
+          if-no-files-found: warn
       - name: Remove local homebrew files
         if: always()
         shell: pwsh

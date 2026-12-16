@@ -58,7 +58,7 @@ def compile_switch(source, sdk, output, compiler="clang", linker="ld.lld"):
     for path in sources:
         obj = output / (path.stem + ".o")
         flags=["-fno-exceptions","-fno-rtti","-std=gnu++11","-nostdinc++","-isystem",str(include/"c++/15.2.0"),"-isystem",str(include/"c++/15.2.0/aarch64-none-elf")] if path.suffix==".cpp" else ["-mgeneral-regs-only"]
-        command = [compiler, "--target=aarch64-none-elf", "-march=armv8-a", "-fPIC", "-O2", "-g", "-ffunction-sections", "-fdata-sections", "-fno-vectorize", "-fno-slp-vectorize", "-D__SWITCH__", "-I" + str(sdk / "libnx/include"), "-I" + str(include), "-I"+str(source/"include"), *flags, "-c", str(path), "-o", str(obj)]
+        command = [compiler, "--target=aarch64-none-elf", "-march=armv8-a", "-fPIC", "-O2", "-g", "-ffunction-sections", "-fdata-sections", "-fno-vectorize", "-fno-slp-vectorize", "-D__SWITCH__", "-I" + str(sdk / "libnx/include"), "-I"+str(source/"include"), *flags, "-isystem",str(include), "-c", str(path), "-o", str(obj)]
         subprocess.run(command, check=True)
         objects.append(obj)
     for path in sorted((source/"data").glob("*")):
