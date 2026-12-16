@@ -109,7 +109,8 @@ def _instruction(memory, mapped, pc, index_halves):
     return data, edges, unresolved
 
 
-def inspect_z80(directory: Path, cpu: str, entries: list[int], instruction_limit: int = 8192, *, index_halves: bool = False) -> dict:
+def inspect_z80(directory: Path, cpu: str, entries: list[int], instruction_limit: int = 8192,
+                *, index_halves: bool = False, word_tables: list[tuple[int,int]] | None = None) -> dict:
     """Map reachable instruction sites from reviewed entries in one verified image."""
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,15}", cpu):
         raise ValueError("Invalid CPU name")
@@ -146,7 +147,25 @@ def inspect_z80(directory: Path, cpu: str, entries: list[int], instruction_limit
     if not all(mapped[pc] for pc in entries):
         raise ValueError("An entry point is outside the mapped program chips")
 
-    pending, attempted, owners, nodes, issues = deque(dict.fromkeys(entries)), set(), {}, [], []
+    tables = word_tables or []
+    if not isinstance(tables, list) or len(tables)>8:
+        raise ValueError("Supply at most eight reviewed word tables")
+    declared_tables = []
+    all_entries = list(entries)
+    for table in tables:
+        if (not isinstance(table, (list, tuple)) or len(table)!=2
+                or any(type(value) is not int for value in table)):
+            raise ValueError("A reviewed word table needs integer address and length")
+        base,count=table
+        end=base+2*count
+        if base<0 or not 1<=count<=128 or end>ADDRESS_SPACE or not all(mapped[base:end]):
+            raise ValueError("Reviewed word table is outside mapped program chips or exceeds 128 entries")
+        targets=[int.from_bytes(memory[i:i+2],"little") for i in range(base,end,2)]
+        if not all(mapped[pc] for pc in targets):
+            raise ValueError("Reviewed word table points outside mapped program chips")
+        all_entries.extend(targets)
+        declared_tables.append({"address":base,"count":count,"entries":targets})
+    pending, attempted, owners, nodes, issues = deque(dict.fromkeys(all_entries)), set(), {}, [], []
     while pending and len(attempted) < instruction_limit:
         pc = pending.popleft()
         if pc in attempted:
@@ -174,6 +193,7 @@ def inspect_z80(directory: Path, cpu: str, entries: list[int], instruction_limit
             issues.append({"address": pc, "reason": unresolved})
         pending.extend(target for _, target in edges if target not in attempted)
     return {"schema": "porttool.arcade-z80-flow/1", "cpu": cpu, "entry_points": entries,
+            "reviewed_tables": declared_tables,
             "instruction_count": len(nodes), "mapped_bytes": sum(mapped),
             "index_halves": index_halves, "image_sha256": entry[0]["sha256"],
             "reached_bytes": len(owners), "limit_reached": any(pc not in attempted for pc in pending),

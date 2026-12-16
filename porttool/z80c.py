@@ -12,7 +12,7 @@ typedef struct {
     uint16_t pc, sp, ix, iy;
     uint8_t a, f, b, c, d, e, h, l, interrupt_mode, iff;
     uint8_t a_alt, f_alt, b_alt, c_alt, d_alt, e_alt, h_alt, l_alt;
-    uint8_t ei_delay, halted;
+    uint8_t ei_delay, halted, q_mask;
     uint64_t cycles;
 } PortToolZ80;
 typedef uint8_t (*PortToolZ80Read)(void *, uint16_t);
@@ -169,7 +169,7 @@ def _body(pc, data):
     if op == 0x00:
         return commit("", 4)
     if op == 0x76:
-        return (f"s->cycles += 4; s->pc = 0x{fall:04x}; s->halted=1; "
+        return (f"s->cycles += 4; s->pc = 0x{fall:04x}; s->halted=1; s->q_mask=0x28; "
                 "if (s->ei_delay) --s->ei_delay; return PORTTOOL_Z80_HALT_NEEDS_INTERRUPT;")
     if op in (0x01, 0x11, 0x21, 0x31):
         if op == 0x31:
@@ -283,6 +283,9 @@ def _body(pc, data):
         return commit(f"porttool_z80_rotate_a(s,{op >> 3});",4)
     if op == 0x2F:
         return commit("s->a ^= 0xff; s->f = (s->f & 0xc5) | (s->a & 0x28) | 0x12;",4)
+    if op in (0x37,0x3F):
+        carry="1" if op==0x37 else "((s->f & 1) ? 0x10 : 1)"
+        return commit(f"s->f = (s->f & 0xc4) | (((s->f & s->q_mask) | s->a) & 0x28) | {carry};",4)
     if op in (0x09,0x19,0x29,0x39) or op==0xED and data[1] & 0xc7 == 0x42:
         pair=("bc","de","hl","sp")[op >> 4 if op != 0xED else (data[1] >> 4)&3]
         value=f"s->{pair}" if pair=="sp" else f"(s->{pair[0]}<<8) | s->{pair[1]}"
@@ -359,6 +362,20 @@ def _body(pc, data):
             return f"s->cycles += 8; s->pc=s->{index}; break;"
         if sub==0xF9:
             return commit(f"s->sp=s->{index};",10)
+        if sub in (0x24,0x25,0x26,0x2c,0x2d,0x2e):
+            lower=(sub>>3)&1
+            half=f"(uint8_t)(s->{index}>>{0 if lower else 8})"
+            expr=f"porttool_z80_incdec(s,{half},{sub&1})" if (sub&7)!=6 else str(data[2])
+            keep,shift=(0xff00,0) if lower else (0x00ff,8)
+            return commit(f"s->{index}=(s->{index}&0x{keep:04x})|(({expr})<<{shift});",11 if (sub&7)==6 else 8)
+        if 0x40<=sub<=0x7f:
+            y,z=(sub>>3)&7,sub&7
+            if 6 not in (y,z) and (y in (4,5) or z in (4,5)):
+                val=f"(uint8_t)(s->{index}>>{8 if z==4 else 0})" if z in (4,5) else f"s->{registers[z]}"
+                if y in (4,5):
+                    keep,shift=(0xff00,0) if y==5 else (0x00ff,8)
+                    return commit(f"s->{index}=(s->{index}&0x{keep:04x})|(({val})<<{shift});",8)
+                return commit(f"s->{registers[y]}={val};",8)
         if len(data)>=3:
             disp=int.from_bytes(data[2:3],"little",signed=True)
             addr=f"(uint16_t)(s->{index}+({disp}))"
@@ -393,8 +410,27 @@ def _body(pc, data):
     return None
 
 
-def emit_z80(directory: Path, cpu: str, entries: list[int], output: Path) -> dict:
-    flow = inspect_z80(directory, cpu, entries)
+def _q_mask(instruction):
+    # Q's X/Y mask after flagless operations is retained; arithmetic, rotate,
+    # BIT and block moves mark F as recalculated. Only emitted forms matter.
+    op=instruction[0]
+    if (op in (0x07,0x0F,0x17,0x1F,0x2F,0x37,0x3F,0x09,0x19,0x29,0x39,
+               0xC6,0xCE,0xD6,0xDE,0xE6,0xEE,0xF6,0xFE)
+            or op<0x40 and op&7 in (4,5) or 0x80<=op<=0xBF):
+        return 0
+    if op==0xCB and instruction[1]<0x80:
+        return 0
+    if op==0xED and (instruction[1]&0xc7==0x42 or instruction[1] in (0xA0,0xA8,0xB0,0xB8)):
+        return 0
+    if op in (0xDD,0xFD) and (instruction[1] in (0x09,0x19,0x29,0x39,0x24,0x25,0x2c,0x2d)
+                             or instruction[1]==0xCB and instruction[3]<0x80):
+        return 0
+    return 0x28
+
+
+def emit_z80(directory: Path, cpu: str, entries: list[int], output: Path,
+             *, index_halves: bool = False, word_tables: list[tuple[int,int]] | None = None) -> dict:
+    flow = inspect_z80(directory, cpu, entries, index_halves=index_halves, word_tables=word_tables)
     memory = (directory / f"cpu-{cpu}.bin").read_bytes()
     if hashlib.sha256(memory).hexdigest() != flow["image_sha256"]:
         raise ValueError("Verified CPU image changed during C emission")
@@ -408,6 +444,8 @@ def emit_z80(directory: Path, cpu: str, entries: list[int], output: Path) -> dic
         if code is None:
             stops.append(pc)
         else:
+            if " break;" in code:
+                code=code.replace(" break;",f" s->q_mask = 0x{_q_mask(instruction):02x}; break;")
             lines.append(f"        case 0x{pc:04x}: {code}\n")
             translated += 1
     if not translated:
@@ -417,6 +455,6 @@ def emit_z80(directory: Path, cpu: str, entries: list[int], output: Path) -> dic
     with output.open("x", encoding="utf-8", newline="\n") as f:
         f.write("".join(lines))
     return {"schema":"porttool.arcade-z80-startup-c/1", "cpu":cpu,
-            "source_sha256":flow["image_sha256"], "translated_sites":translated,
-            "unsupported_sites":stops, "unresolved_flow":flow["unresolved"],
+            "source_sha256":flow["image_sha256"], "index_halves":index_halves,"translated_sites":translated,
+            "reviewed_tables":flow["reviewed_tables"], "unsupported_sites":stops, "unresolved_flow":flow["unresolved"],
             "complete":False, "compiled":False, "gameplay_verified":False}

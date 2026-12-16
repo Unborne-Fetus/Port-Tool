@@ -93,7 +93,9 @@ int main(void) {
     def test_compiled_calls_return_to_precompiled_pc_and_preserve_alt_registers(self):
         # Primary B=12, shadow B=34; nested function temporarily pushes and
         # rewrites BC, then the caller switches back and halts.
-        data = bytes.fromhex("310090 0612 d9 0634 cd1000 d9 76 00 00 00 c5 0656 c1 c9 edb0 edb8 ed73ffff ed7bffff 22ffff 2affff dd210190 dd36ffa5 dd7eff dde5 dd210000 dde1 ddcbff46 110100 dd19 ddcbfe86 76")
+        data = bytes.fromhex("310090 0612 d9 0634 cd1000 d9 76 00 00 00 c5 0656 c1 c9 edb0 edb8 ed73ffff ed7bffff 22ffff 2affff dd210190 dd36ffa5 dd7eff dde5 dd210000 dde1 ddcbff46 110100 dd19 ddcbfe86 76 00373f76")
+        halves_entry=len(data)
+        data+=bytes.fromhex("dd2612 dd2efe dd2c dd6f dd7c 76")
         with TemporaryDirectory() as tmp:
             root=Path(tmp); archive=root/"test.zip"; layout=root/"map.json"
             with ZipFile(archive, "w") as z:
@@ -103,7 +105,7 @@ int main(void) {
             ]}))
             maps=root/"maps"
             assemble_z80(archive,layout,maps)
-            emit_z80(maps,"main",[0,21,39],root/"startup.c")
+            emit_z80(maps,"main",[0,21,39,halves_entry-4,halves_entry],root/"startup.c",index_halves=True)
             harness=root/"harness.c"
             harness.write_text('''
 #include "startup.c"
@@ -142,6 +144,14 @@ int main(void){
     assert(porttool_z80_run(&s,16,0,r,w)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
     assert(s.ix==0x9002 && s.sp==0x9900 && s.a==0xa5 && ram[0x9000]==0xa4);
     assert(s.cycles==239 && s.f==0);
+    s=(PortToolZ80){.pc=(uint16_t)(s.pc),.f=0x68};
+    assert(porttool_z80_run(&s,2,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(s.f==0x69 && s.q_mask==0 && s.cycles==8);
+    assert(porttool_z80_run(&s,2,0,r,w)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
+    assert(s.f==0x50 && s.cycles==16);
+    s=(PortToolZ80){.pc=s.pc,.a=0x35};
+    assert(porttool_z80_run(&s,16,0,r,w)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
+    assert(s.ix==0x1235 && s.a==0x12 && s.cycles==50);
 }
 ''')
             out=root/("probe.exe" if sys.platform=="win32" else "probe")

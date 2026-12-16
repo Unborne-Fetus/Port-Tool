@@ -77,3 +77,13 @@ class Z80FlowTests(unittest.TestCase):
         trained = inspect_z80(self.out, "main", [0], index_halves=True)
         self.assertEqual([(0,2),(2,3),(5,2)], [(n["address"],n["size"]) for n in trained["instructions"]])
         self.assertEqual([{"address":7,"reason":"undocumented or redundant opcode prefix"}],trained["unresolved"])
+
+    def test_reviewed_little_endian_word_table_adds_separate_entries(self):
+        self.load({0:"e9",16:"c9",32:"76",64:"100020001000",80:"f0ff"})
+        r=inspect_z80(self.out,"main",[0],word_tables=[(64,3)])
+        self.assertEqual([16,32,16],r["reviewed_tables"][0]["entries"])
+        self.assertEqual([0,16,32],[i["address"] for i in r["instructions"]])
+        with self.assertRaisesRegex(ValueError,"points outside"):
+            inspect_z80(self.out,"main",[0],word_tables=[(80,1)])
+        with self.assertRaisesRegex(ValueError,"table is outside"):
+            inspect_z80(self.out,"main",[0],word_tables=[(64,128)])

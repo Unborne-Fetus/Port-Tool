@@ -236,3 +236,8 @@ The startup C ABI also exposes an explicit interrupt entry point for a host
 that already schedules a board. It supports the CPU-level NMI and IM 1
 entry paths, EI delay, and return-from-interrupt state. It does not schedule a
 board, implement daisy-chain acknowledgement, or handle IM 0 or IM 2.
+
+Use `--word-table address:count` only after identifying a table of
+little-endian ROM target addresses. Both Z80 commands validate the table
+and every target against mapped chips, then record the reviewed data as
+additional analysis roots. They do not guess tables or add a runtime fallback.
