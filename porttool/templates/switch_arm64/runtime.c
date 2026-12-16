@@ -240,6 +240,8 @@ EMSCRIPTEN_KEEPALIVE unsigned a64_web_width(void){return machine.width;}
 EMSCRIPTEN_KEEPALIVE unsigned a64_web_height(void){return machine.height;}
 EMSCRIPTEN_KEEPALIVE int a64_web_save(void){return snapshot(0);}
 EMSCRIPTEN_KEEPALIVE int a64_web_load(void){return snapshot(1);}
+EMSCRIPTEN_KEEPALIVE int a64_web_failed(void){return machine.failed;}
+EMSCRIPTEN_KEEPALIVE const char*a64_web_error(void){return machine.error;}
 #else
 int main(int argc,char**argv){
     const char*script=NULL,*trace=NULL,*capture=NULL;

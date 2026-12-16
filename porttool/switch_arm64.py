@@ -391,12 +391,14 @@ def build(directory, target="headless", compiler=None):
     if target == "windows":
         command += ["-luser32", "-lgdi32", "-lwinmm"]
     elif target == "web":
-        command += ["-sALLOW_MEMORY_GROWTH=1", "-sEXPORTED_FUNCTIONS=['_a64_web_start','_a64_web_tick','_a64_web_key','_a64_web_pixels','_a64_web_width','_a64_web_height','_a64_web_save','_a64_web_load','_malloc','_free']", "-sEXPORTED_RUNTIME_METHODS=['ccall','FS']", "-sFORCE_FILESYSTEM=1", "-sENVIRONMENT=web", "-sMODULARIZE=1", "-sEXPORT_NAME=PortToolGame", "-lidbfs.js"]
+        command += ["--no-entry", "-sNO_EXIT_RUNTIME=1", "-sALLOW_MEMORY_GROWTH=1", "-sSTACK_SIZE=2097152", "-sSTACK_OVERFLOW_CHECK=2", "-sEXPORTED_FUNCTIONS=['_a64_web_start','_a64_web_tick','_a64_web_key','_a64_web_pixels','_a64_web_width','_a64_web_height','_a64_web_save','_a64_web_load','_a64_web_failed','_a64_web_error','_malloc','_free']", "-sEXPORTED_RUNTIME_METHODS=['ccall','FS','HEAPU8']", "-sFORCE_FILESYSTEM=1", "-sENVIRONMENT=web", "-sMODULARIZE=1", "-sEXPORT_NAME=PortToolGame", "-lidbfs.js"]
     else:
         command += ["-DA64_HEADLESS=1"]
         if os.name!="nt":command += ["-lm"]
     subprocess.run(command, cwd=directory, check=True)
     report = json.loads((directory / "recovery.local.json").read_text(encoding="utf-8"))
+    if target=="web":
+        (directory/"build-id.js").write_text('window.PORTTOOL_BUILD_ID='+json.dumps(report['input_sha256'])+';\n',encoding='utf-8')
     report.update(status="compiled", compiled=True, target=target, executable=executable, build_command=command)
     (directory / f"build-{target}.local.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return dict(output=str(directory / executable), status="compiled", launched=False, gameplay_tested=False)

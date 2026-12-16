@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Local homebrew player</title>
+<link rel="icon" href="data:,">
+<style>
+body{margin:0;background:#121821;color:#eef2f8;font:16px system-ui,sans-serif}main{max-width:1280px;margin:auto;padding:20px}header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:22px;margin-right:auto}button{background:#27354a;color:inherit;border:1px solid #536880;border-radius:8px;padding:10px 16px;font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:default}button.primary{background:#256b55}canvas{display:block;width:100%;height:auto;aspect-ratio:16/9;background:#000;margin:16px 0;border-radius:8px;image-rendering:pixelated}p{color:#bac7d9;line-height:1.5}#status{min-height:1.5em}#touch{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}#touch button{touch-action:none;user-select:none}small{color:#bac7d9}
+</style>
+<main><header><h1>Local homebrew player</h1><button id="start" class="primary">Start game</button><button id="save" disabled>Save state</button><button id="load" disabled>Load state</button><button id="restart">Restart</button></header>
+<p id="status" role="status">Ready. Game data and saves stay in this browser.</p>
+<canvas id="screen" width="1280" height="720" aria-label="Game display" tabindex="0"></canvas>
+<div id="touch" aria-label="Game controls"><button data-bit="12">Left</button><button data-bit="13">Up</button><button data-bit="15">Down</button><button data-bit="14">Right</button><button data-bit="0">A</button><button data-bit="1">B</button><button data-bit="11">Minus</button><button data-bit="10">Plus</button></div>
+<p>Move with arrows or WASD. Z / X / C / V map to A / B / X / Y. Enter is Plus; Space is Minus. Save and load use a local host snapshot. Plus exits normally and preserves games that write their own save on exit.</p>
+<small>This build uses statically recovered game code. Compatibility and sound depend on the input and verified runtime features.</small>
+</main><script src="build-id.js"></script><script src="game.js"></script><script src="player.js"></script></html>

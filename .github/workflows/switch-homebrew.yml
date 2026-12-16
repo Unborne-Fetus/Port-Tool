@@ -1,4 +1,4 @@
-name: Switch homebrew Windows proof
+name: Switch homebrew Windows then web proof
 on:
   workflow_dispatch:
   push:
@@ -10,6 +10,7 @@ on:
       - 'porttool/templates/switch_arm64/**'
       - 'scripts/switch_sdk.py'
       - 'scripts/verify_switch_homebrew.py'
+      - 'scripts/verify_switch_web.py'
 permissions:
   contents: read
 concurrency:
@@ -47,3 +48,36 @@ jobs:
         run: |
           Remove-Item -Recurse -Force "$env:RUNNER_TEMP/switch-local" -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force "$env:RUNNER_TEMP/switch-local-second" -ErrorAction SilentlyContinue
+  browser-after-windows:
+    needs: windows-first
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '4.0.19'
+      - run: python -m pip install -e . playwright==1.66.0
+      - name: Build unchanged public inputs locally and recover their ARM64 code
+        run: |
+          python scripts/verify_switch_homebrew.py --target headless --scratch "$RUNNER_TEMP/switch-web/snake" --sdk "$RUNNER_TEMP/switch-web/sdk" --receipt "$RUNNER_TEMP/switch-web/headless-snake.json"
+          python scripts/verify_switch_homebrew.py --target headless --title 2048 --scratch "$RUNNER_TEMP/switch-web/2048" --sdk "$RUNNER_TEMP/switch-web/sdk" --receipt "$RUNNER_TEMP/switch-web/headless-2048.json"
+      - name: Compile and gameplay-test both browser players
+        run: |
+          python -m porttool build-switch "$RUNNER_TEMP/switch-web/snake/port" --target web
+          python scripts/verify_switch_web.py "$RUNNER_TEMP/switch-web/snake/port" --title snake --profile "$RUNNER_TEMP/switch-web/snake-profile" --receipt switch-proof/web-snake.json
+          python -m porttool build-switch "$RUNNER_TEMP/switch-web/2048/port" --target web
+          python scripts/verify_switch_web.py "$RUNNER_TEMP/switch-web/2048/port" --title 2048 --profile "$RUNNER_TEMP/switch-web/2048-profile" --receipt switch-proof/web-2048.json
+      - name: Publish browser verification metadata only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Switch-Web-Verification
+          path: switch-proof/*.json
+          if-no-files-found: warn
+      - name: Remove local game files and browser saves
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/switch-web"

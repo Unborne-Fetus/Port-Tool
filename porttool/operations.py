@@ -327,7 +327,7 @@ def _build_switch(project,report,settings,stage,target,log):
     compiler=(shutil.which("clang") if target=="native" and not settings.get("tools",{}).get("cc") else None) or find_tool(tool,settings)
     result=build_switch(output,"web" if target=="web" else "windows",compiler)
     log("Compiled static ARM64 game and libnx host subset. Gameplay validation is separate.")
-    names=["index.html","player.js","game.js","game.wasm"] if target=="web" else [Path(result["output"]).name]
+    names=["index.html","player.js","build-id.js","game.js","game.wasm"] if target=="web" else [Path(result["output"]).name]
     return _record_compiled(project,report,stage,target,[output/name for name in names],backend="arm64-static-c",
                             runtime_scope=recovery["scope"])
 

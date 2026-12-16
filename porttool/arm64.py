@@ -33,7 +33,7 @@ class Lowerer:
     def name(self,reg):return self.i.reg_name(reg)
     def width(self,reg):
         n=self.name(reg)
-        if n[0] in 'bhsdqv':return dict(b=8,h=16,s=32,d=64,q=128,v=128)[n[0]]
+        if self.vector(reg):return dict(b=8,h=16,s=32,d=64,q=128,v=128)[n[0]]
         return 32 if n.startswith('w') or n.startswith('s') else 64
     def vector(self,reg):return bool(re.fullmatch(r'[bhsdqv][0-9]+',self.name(reg)))
     def index(self,reg):
@@ -172,6 +172,7 @@ class Lowerer:
         if m.startswith('f') or m in ('scvtf','ucvtf'):return self.floating()
         if m in ('movi','dup','ins','umov','smov') or m=='mov' and any(op.type==A.ARM64_OP_REG and op.vector_index>=0 for op in o) or o and o[0].type==A.ARM64_OP_REG and self.name(o[0].reg).startswith('v') and m not in ('ldr','str','ldp','stp'):return self.simd()
         if m in ('nop','hint','prfm','prfum','isb','dmb','dsb'):return ['(void)0;']
+        if m in ('brk','hlt','udf'):return ['a64_fail(c,"guest architectural trap");','return;']
         if m in ('adr','adrp'):return [self.write(o[0].reg,f'c->base+UINT64_C(0x{o[1].imm:x})')]
         if m in ('mov','movz','movn','movk'):
             v=self.val(o[1]);bits=self.width(o[0].reg)

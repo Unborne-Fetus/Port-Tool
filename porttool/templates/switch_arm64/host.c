@@ -64,12 +64,12 @@ static uint64_t host_web_buttons;
 static int host_init(void){return 1;}
 static uint64_t host_poll(void){return host_web_buttons;}
 static void host_present(const unsigned char*p,unsigned w,unsigned h){(void)p;(void)w;(void)h;}
-EM_JS(void,host_web_audio,(const void *p,size_t n,unsigned rate,unsigned channels),{
-    var ctx=Module.portToolAudio;if(!ctx){return;}var samples=HEAP16.subarray(p>>1,(p+n)>>1);var b=ctx.createBuffer(channels,samples.length/channels,rate);
+EM_JS(int,host_web_audio,(const void *p,size_t n,unsigned rate,unsigned channels),{
+    var ctx=Module.portToolAudio;if(!ctx||ctx.state!=='running'){return 0;}var samples=HEAP16.subarray(p>>1,(p+n)>>1);var b=ctx.createBuffer(channels,samples.length/channels,rate);
     for(var c=0;c<channels;c++){var out=b.getChannelData(c);for(var i=0;i<out.length;i++)out[i]=samples[i*channels+c]/32768;}
-    var source=ctx.createBufferSource();source.buffer=b;source.connect(ctx.destination);var when=Math.max(ctx.currentTime,Module.portToolAudioEnd||0);source.start(when);Module.portToolAudioEnd=when+b.duration;
+    var source=ctx.createBufferSource();source.buffer=b;source.connect(ctx.destination);var when=Math.max(ctx.currentTime,Module.portToolAudioEnd||0);source.start(when);Module.portToolAudioEnd=when+b.duration;return 1;
 });
-static void host_audio(const void*p,size_t n,unsigned rate,unsigned channels){host_web_audio(p,n,rate,channels);host_audio_bytes+=n;host_audio_available=1;}
+static void host_audio(const void*p,size_t n,unsigned rate,unsigned channels){if(host_web_audio(p,n,rate,channels)){host_audio_bytes+=n;host_audio_available=1;}}
 static void host_wait(void){}
 static void host_shutdown(void){}
 #else
