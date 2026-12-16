@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 
 from .z80 import inspect_z80
 
-_ABI = """/* Offline Z80 startup subset. No opcode dispatch or CPU interpreter. */
+_ABI_TYPES = """/* Offline Z80 startup subset. No opcode dispatch or CPU interpreter. */
 #include <stdint.h>
 typedef struct {
     uint16_t pc, sp, ix, iy, wz;
@@ -19,7 +20,9 @@ typedef uint8_t (*PortToolZ80Read)(void *, uint16_t);
 typedef void (*PortToolZ80Write)(void *, uint16_t, uint8_t);
 enum { PORTTOOL_Z80_UNSUPPORTED = 1, PORTTOOL_Z80_BUDGET = 2,
        PORTTOOL_Z80_HALT_NEEDS_INTERRUPT = 3 };
-static inline uint8_t porttool_z80_szp(uint8_t v) {
+"""
+
+_ABI_BODY = """static inline uint8_t porttool_z80_szp(uint8_t v) {
     unsigned p = v ^ (v >> 4);
     p = p ^ (p >> 2);
     p = p ^ (p >> 1);
@@ -488,12 +491,22 @@ def _q_mask(instruction):
 
 
 def emit_z80(directory: Path, cpu: str, entries: list[int], output: Path,
-             *, index_halves: bool = False, word_tables: list[tuple[int,int]] | None = None) -> dict:
+             *, index_halves: bool = False, word_tables: list[tuple[int,int]] | None = None,
+             board_prefix: str | None = None, expected_sha256: str | None = None) -> dict:
+    if board_prefix is not None and not re.fullmatch(r"porttool_board_[a-z][a-z0-9_]{0,15}", board_prefix):
+        raise ValueError("Invalid Z80 board symbol prefix")
     flow = inspect_z80(directory, cpu, entries, index_halves=index_halves, word_tables=word_tables)
     memory = (directory / f"cpu-{cpu}.bin").read_bytes()
     if hashlib.sha256(memory).hexdigest() != flow["image_sha256"]:
         raise ValueError("Verified CPU image changed during C emission")
-    lines = [_ABI]
+    if expected_sha256 is not None and flow["image_sha256"] != expected_sha256:
+        raise ValueError(f"CPU {cpu} does not match the board recipe revision")
+    if board_prefix is None:
+        lines = [_ABI_TYPES + _ABI_BODY]
+    else:
+        source = _ABI_BODY.replace("int porttool_z80_run(", f"int {board_prefix}_run(")
+        source = source.replace("int porttool_z80_interrupt(", f"int {board_prefix}_interrupt(")
+        lines = ['#include "z80-board.h"\n' + source]
     stops = []
     translated = 0
     for node in flow["instructions"]:

@@ -241,3 +241,16 @@ Use `--word-table address:count` only after identifying a table of
 little-endian ROM target addresses. Both Z80 commands validate the table
 and every target against mapped chips, then record the reviewed data as
 additional analysis roots. They do not guess tables or add a runtime fallback.
+
+To emit several verified CPUs for a single local board in one command, use
+`python -m porttool emit-z80-board maps local-board.json new-c-directory`.
+Use `{"schema":"porttool.arcade-z80-board/1","cpus":[...]}`. Each CPU lists
+`cpu`, `image_sha256` from the reviewed mapping receipt, `entries` as
+16-bit integer addresses, `index_halves` as a boolean, and `word_tables`
+as `[[address,count],...]` (or `[]`). The output contains one namespaced
+C translation unit per CPU, the shared `z80-board.h` host ABI, and a
+deterministic receipt of input hashes, generated hashes and unsupported
+addresses. The host adapter must still supply memory, peripherals and
+scheduling; C emission alone does not certify a playable build. The
+generated units can contain protected input-derived constants. Keep them
+and the mapped chip files private and out of Git and Site handoffs.
