@@ -88,12 +88,44 @@ static inline void porttool_z80_hl_alu(PortToolZ80 *s, uint16_t n, unsigned mode
     else if (total > 65535) flags |= 1;
     s->h=(uint8_t)(v >> 8); s->l=(uint8_t)v; s->f=(uint8_t)flags;
 }
+static inline unsigned porttool_z80_copy_byte(PortToolZ80 *s, void *bus, PortToolZ80Read read8,
+                                             PortToolZ80Write write8, unsigned dec) {
+    uint16_t src=(s->h<<8)|s->l, dst=(s->d<<8)|s->e, count=(s->b<<8)|s->c;
+    uint8_t byte = read8(bus,src);
+    write8(bus,dst,byte);
+    src += dec ? -1 : 1;
+    dst += dec ? -1 : 1;
+    --count;
+    s->h=(uint8_t)(src>>8);s->l=(uint8_t)src;
+    s->d=(uint8_t)(dst>>8);s->e=(uint8_t)dst;
+    s->b=(uint8_t)(count>>8);s->c=(uint8_t)count;
+    unsigned sum=s->a+byte;
+    s->f=(s->f & 0xc1) | (sum&8) | ((sum&2)<<4) | (count ? 4 : 0);
+    return count;
+}
+static inline uint8_t porttool_z80_cb_rotate(PortToolZ80 *s, uint8_t v, unsigned m) {
+    unsigned carry=m & 1 ? v & 1 : v >> 7;
+    if (m==0) v=(uint8_t)((v<<1)|carry);
+    else if (m==1) v=(uint8_t)((v>>1)|(carry<<7));
+    else if (m==2) v=(uint8_t)((v<<1)|(s->f&1));
+    else if (m==3) v=(uint8_t)((v>>1)|((s->f&1)<<7));
+    else if (m==4) v=(uint8_t)(v<<1);
+    else if (m==5) v=(uint8_t)((v>>1)|(v&0x80));
+    else v >>= 1;
+    s->f=porttool_z80_szp(v)|carry;
+    return v;
+}
+static inline void porttool_z80_cb_test(PortToolZ80 *s,uint8_t v,unsigned bit) {
+    unsigned set=v&(1u<<bit);
+    s->f=(s->f&1)|0x10|(v&0x28)|(set ? (bit==7 ? 0x80 : 0) : 0x44);
+}
 int porttool_z80_run(PortToolZ80 *s, unsigned budget, void *bus,
                      PortToolZ80Read read8, PortToolZ80Write write8) {
     (void)read8; (void)write8; (void)bus; (void)porttool_z80_szp;
     (void)porttool_z80_incdec; (void)porttool_z80_add; (void)porttool_z80_subtract;
     (void)porttool_z80_swap; (void)porttool_z80_push; (void)porttool_z80_pop;
     (void)porttool_z80_logic; (void)porttool_z80_rotate_a; (void)porttool_z80_hl_alu;
+    (void)porttool_z80_copy_byte; (void)porttool_z80_cb_rotate; (void)porttool_z80_cb_test;
     for (;;) {
         if (budget == 0) return PORTTOOL_Z80_BUDGET;
         --budget;
@@ -175,6 +207,21 @@ def _body(pc, data):
         if mode in (0,1):
             return commit(f"porttool_z80_add(s, {arg}, {mode});", cycles)
         return commit(f"porttool_z80_subtract(s, {arg}, {int(mode == 3)}, {int(mode == 7)});", cycles)
+    if op == 0xCB:
+        x,y,z=data[1]>>6,(data[1]>>3)&7,data[1]&7
+        if x==0 and y==6 or x==1 and z==6:
+            return None  # undocumented SLL, or operand-address flags without WZ
+        reg=registers[z]
+        mode=f"s->{reg}" if z!=6 else "read8(bus, (s->h<<8) | s->l)"
+        if x==1:
+            return commit(f"porttool_z80_cb_test(s,{mode},{y});",8)
+        if x==0:
+            result=f"porttool_z80_cb_rotate(s,{mode},{y})"
+        else:
+            result=f"{mode} {'|' if x==3 else '& ~'} 0x{1<<y:02x}"
+        if z==6:
+            return commit(f"write8(bus, (s->h<<8) | s->l, {result});",15)
+        return commit(f"s->{reg} = {result};",8)
     if op == 0xF3:
         return commit("s->iff = 0;", 4)
     if 0xA0 <= op <= 0xB7 or op in (0xE6,0xEE,0xF6):
@@ -238,6 +285,14 @@ def _body(pc, data):
         extra = 1 if op == 0x10 else 0
         return (f"if ({cond}) {{s->pc = 0x{relative:04x}; s->cycles += {12 + extra};}} "
                 f"else {{s->pc = 0x{fall:04x}; s->cycles += {7 + extra};}} break;")
+    if op == 0xED and data[1] in (0xA0,0xA8,0xB0,0xB8):
+        sub=data[1]
+        perform=f"porttool_z80_copy_byte(s,bus,read8,write8,{int(bool(sub&8))})"
+        if sub & 0x10:
+            return (f"if ({perform}) {{s->f = (s->f & 0xd7) | 0x{(pc>>8)&0x28:02x};"
+                    f" s->cycles += 21; s->pc = 0x{pc:04x};}} "
+                    f"else {{s->cycles += 16; s->pc = 0x{fall:04x};}} break;")
+        return commit(f"(void){perform};",16)
     if op == 0xED and data[1] in (0x46, 0x56, 0x5E):
         return commit(f"s->interrupt_mode = { {0x46:0, 0x56:1, 0x5E:2}[data[1]] };", 8)
     return None

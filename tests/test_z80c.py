@@ -79,6 +79,10 @@ int main(void) {
     assert(s.a==1 && s.f==0x41);
     porttool_z80_logic(&s,1,1);
     assert(s.a==0 && s.f==0x44);
+    s.f=0; assert(porttool_z80_cb_rotate(&s,1,3)==0 && s.f==0x45);
+    s.f=1; assert(porttool_z80_cb_rotate(&s,0x80,2)==1 && s.f==1);
+    s.f=0; assert(porttool_z80_cb_rotate(&s,0x81,5)==0xc0 && s.f==0x85);
+    s.f=1; porttool_z80_cb_test(&s,0x88,7); assert(s.f==0x99);
 }
 ''')
             out = root / ("run.exe" if sys.platform == "win32" else "run")
@@ -89,7 +93,7 @@ int main(void) {
     def test_compiled_calls_return_to_precompiled_pc_and_preserve_alt_registers(self):
         # Primary B=12, shadow B=34; nested function temporarily pushes and
         # rewrites BC, then the caller switches back and halts.
-        data = bytes.fromhex("310090 0612 d9 0634 cd1000 d9 76 00 00 00 c5 0656 c1 c9")
+        data = bytes.fromhex("310090 0612 d9 0634 cd1000 d9 76 00 00 00 c5 0656 c1 c9 edb0 edb8")
         with TemporaryDirectory() as tmp:
             root=Path(tmp); archive=root/"test.zip"; layout=root/"map.json"
             with ZipFile(archive, "w") as z:
@@ -99,7 +103,7 @@ int main(void) {
             ]}))
             maps=root/"maps"
             assemble_z80(archive,layout,maps)
-            emit_z80(maps,"main",[0],root/"startup.c")
+            emit_z80(maps,"main",[0,21],root/"startup.c")
             harness=root/"harness.c"
             harness.write_text('''
 #include "startup.c"
@@ -112,6 +116,16 @@ int main(void){
     assert(porttool_z80_run(&s,32,0,r,w)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
     assert(s.pc==13 && s.sp==0x9000 && s.b==0x12 && s.b_alt==0x34 && s.cycles==91);
     assert(ram[0x8ffe]==11 && ram[0x8ffd]==0x34);
+    s=(PortToolZ80){.pc=21,.a=1,.f=0x41,.c=2,.h=0x80,.d=0x90};
+    ram[0x8000]=7; ram[0x8001]=1;
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(s.pc==21 && s.cycles==21 && s.c==1 && s.f==0x45 && ram[0x9000]==7);
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(s.pc==23 && s.cycles==37 && s.c==0 && s.f==0x61 && ram[0x9001]==1);
+    s=(PortToolZ80){.pc=23,.c=2,.h=0x80,.l=1,.d=0x91,.e=1};
+    assert(porttool_z80_run(&s,2,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(s.pc==25 && s.cycles==37 && s.c==0 && s.h==0x7f && s.l==0xff);
+    assert(s.d==0x90 && s.e==0xff && ram[0x9100]==7 && ram[0x9101]==1);
 }
 ''')
             out=root/("probe.exe" if sys.platform=="win32" else "probe")
