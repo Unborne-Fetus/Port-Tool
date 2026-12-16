@@ -1,5 +1,5 @@
 /* Platform presentation only. The game rules remain generated ARM64 C. */
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(A64_HEADLESS)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>

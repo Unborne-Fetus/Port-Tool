@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import Counter
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -299,7 +300,7 @@ def recover(nro_path, elf_path, output=None, entries=()):
     chunks = [f"static const unsigned char a64_image[{len(image)}]={{"]
     chunks.extend(",".join(str(b) for b in image[pos:pos + 32]) + "," for pos in range(0, len(image), 32))
     chunks.append("};")
-    chunks.append(f"#define A64_IMAGE_SIZE {len(image)}u\n#define A64_IMAGE_END {nro['size'] + nro['bss']}u\n#define A64_MAIN {roots[0]}ull")
+    chunks.append(f"#define A64_IMAGE_SIZE {len(image)}u\n#define A64_IMAGE_END {nro['size'] + nro['bss']}u\n#define A64_TEXT_SIZE {nro['segments'][0]['size']}u\n#define A64_MAIN {roots[0]}ull")
     chunks.append("static const uint64_t a64_constructors[]={" + ",".join(str(v) for v in constructors + [0]) + "};")
     chunks.extend(f["code"] for _, f in sorted(functions.items()))
     chunks.append("static void a64_dispatch(A64 *c) { switch(c->pc-c->base) {")
@@ -322,14 +323,14 @@ def build(directory, target="headless", compiler=None):
     if target not in ("windows", "headless", "web"):
         raise ValueError("Unknown Switch build target")
     executable = "game.exe" if target == "windows" else ("game.js" if target == "web" else "game")
-    cc = compiler or ("emcc" if target == "web" else "cc")
+    cc = compiler or ("emcc" if target == "web" else ("clang" if os.name == "nt" else "cc"))
     command = [cc, "-std=c11", "-O2", "runtime.c", "-o", executable]
     if target == "windows":
         command += ["-luser32", "-lgdi32", "-lwinmm"]
     elif target == "web":
         command += ["-sALLOW_MEMORY_GROWTH=1", "-sEXPORTED_FUNCTIONS=['_a64_web_start','_a64_web_tick','_a64_web_key','_a64_web_pixels','_a64_web_width','_a64_web_height','_a64_web_save','_a64_web_load','_malloc','_free']", "-sEXPORTED_RUNTIME_METHODS=['ccall','FS']", "-sFORCE_FILESYSTEM=1", "-sENVIRONMENT=web", "-sMODULARIZE=1", "-sEXPORT_NAME=PortToolGame", "-lidbfs.js"]
     else:
-        command += ["-DA64_HEADLESS=1", "-lm"]
+        command += ["-DA64_HEADLESS=1"]
     subprocess.run(command, cwd=directory, check=True)
     report = json.loads((directory / "recovery.local.json").read_text(encoding="utf-8"))
     report.update(status="compiled", compiled=True, target=target, executable=executable, build_command=command)

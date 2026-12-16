@@ -8,8 +8,34 @@ import tempfile
 import unittest
 
 from porttool.arm64 import decoder, emit_function, UnsupportedARM64
-from porttool.switch_arm64 import read_nro, TEMPLATES
+from porttool.switch_arm64 import read_nro, recover, build, pack_nro, TEMPLATES
 from porttool.formats import probe
+from porttool.projects import Workspace
+from porttool.operations import perform
+
+
+def original_arm64_fixture(directory):
+    """A symbol-bearing ELF and NRO containing our own two-instruction program."""
+    elf = bytearray(0x4600)
+    elf[:16] = b'\x7fELF\x02\x01\x01' + bytes(9)
+    struct.pack_into('<HHIQQQIHHHHHH', elf, 16, 3, 183, 1, 0, 64, 0x4400, 0, 64, 56, 3, 64, 7, 6)
+    for i, flags in enumerate((5, 4, 6)):
+        struct.pack_into('<IIQQQQQQ', elf, 64+i*56, 1, flags, 0x1000+i*0x1000, i*0x1000, i*0x1000, 0x1000, 0x1000, 0x1000)
+    elf[0x1100:0x1108] = struct.pack('<II', 0x52800540, 0xd65f03c0)  # mov w0,#42; ret
+    strings = b'\0main\0'
+    elf[0x4200:0x4200+len(strings)] = strings
+    struct.pack_into('<IBBHQQ', elf, 0x4240+24, 1, 0x12, 0, 1, 0x100, 8)
+    names = b'\0.text\0.rodata\0.data\0.strtab\0.symtab\0.shstrtab\0'
+    elf[0x4300:0x4300+len(names)] = names
+    sections = [(1,1,6,0,0x1000,0x1000,0,0,4,0), (7,1,2,0x1000,0x2000,0x1000,0,0,4,0),
+                (15,1,3,0x2000,0x3000,0x1000,0,0,8,0), (21,3,0,0,0x4200,len(strings),0,0,1,0),
+                (29,2,0,0,0x4240,48,4,1,8,24), (37,3,0,0,0x4300,len(names),0,0,1,0)]
+    for i, section in enumerate(sections,1):
+        struct.pack_into('<IIQQQQIIQQ', elf, 0x4400+i*64, *section)
+    path = directory/'original.elf'
+    path.write_bytes(elf)
+    nro = pack_nro(path, directory/'original.nro')
+    return nro, path
 
 
 class ARM64Tests(unittest.TestCase):
@@ -77,6 +103,32 @@ class ARM64Tests(unittest.TestCase):
             path.write_bytes(data)
             with self.assertRaisesRegex(ValueError, "segments"):
                 read_nro(path)
+
+    def test_verified_elf_recovery_compiles_without_claiming_gameplay(self):
+        cc = shutil.which("cc") or shutil.which("clang")
+        if not cc:
+            self.skipTest("Native C compiler unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            nro, elf = original_arm64_fixture(root)
+            result = recover(nro, elf, root/'port')
+            self.assertEqual(result['status'], 'recovered')
+            self.assertFalse(result['gameplay_tested'])
+            compiled = build(root/'port', 'headless', cc)
+            self.assertFalse(compiled['launched'])
+            run = subprocess.run([compiled['output'], '--frames', '3', '--data-dir', str(root/'saves')], capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(run.stdout)['frames'], 0)
+            project = Workspace(root/'work').create(nro)
+            project.configure({'symbols_file':str(elf)})
+            recovery = perform(project,'recover')
+            self.assertEqual(recovery['backend'], 'arm64-static-c')
+            self.assertFalse(recovery['playable'])
+            self.assertEqual(perform(project,'audit')['fallback_sites'], 0)
+            self.assertEqual(next(b['status'] for b in project.report()['blockers'] if b['id']=='function-map'), 'resolved')
+            self.assertEqual(next(b['status'] for b in project.report()['blockers'] if b['id']=='gameplay-validation'), 'open')
+            data = bytearray(nro.read_bytes());data[0x100] ^= 1;nro.write_bytes(data)
+            with self.assertRaisesRegex(ValueError,'do not match'):
+                recover(nro,elf)
 
 
 if __name__ == "__main__":

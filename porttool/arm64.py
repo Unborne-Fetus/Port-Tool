@@ -189,7 +189,10 @@ def emit_function(name,instructions):
         lower=Lowerer(i);m=i.mnemonic;o=i.operands;nextpc=i.address+4
         mnemonics[m]=mnemonics.get(m,0)+1
         lines += [f'L_{i.address:x}: {{',f'c->pc=c->base+UINT64_C(0x{i.address:x});']
-        def jump(target):return f'goto L_{target:x};' if target in addresses else f'c->pc=c->base+UINT64_C(0x{target:x});return;'
+        def jump(target):
+            if target not in addresses:return f'c->pc=c->base+UINT64_C(0x{target:x});return;'
+            check='if(!a64_backedge(c))return;' if target<=i.address else ''
+            return check+f'goto L_{target:x};'
         if m=='ret':lines.append('c->pc='+ (lower.reg(o[0].reg) if o else 'c->x[30]')+';return;')
         elif m in ('br','blr'):
             if m=='blr':lines.append(f'c->x[30]=c->base+UINT64_C(0x{nextpc:x});')

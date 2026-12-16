@@ -44,7 +44,7 @@ def compile_switch(source, sdk, output, compiler="clang", linker="ld.lld"):
         subprocess.run(command, check=True)
         objects.append(obj)
     elf = output / "homebrew.elf"
-    linker_command = [linker]
+    linker_command = [shutil.which(linker) or linker]
     if not shutil.which(linker):
         # Windows SDKs commonly install the universal LLD under its COFF name.
         universal = shutil.which("lld") or shutil.which("lld-link")

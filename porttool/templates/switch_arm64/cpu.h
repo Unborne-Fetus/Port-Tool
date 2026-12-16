@@ -18,7 +18,7 @@ typedef struct {
     uint64_t x[31],sp,pc,base;
     uint32_t nzcv;
     unsigned char *mem;
-    uint64_t heap,buttons,rng,ticks,frames,framebuffer;
+    uint64_t heap,buttons,rng,ticks,frames,framebuffer,text_end,loop_budget;
     uint32_t width,height,format,linear,dirty,yielded,exited,failed;
     uint32_t allocations,audio_initialized,audio_started,audio_buffers;
     uint64_t audio_released;
@@ -45,9 +45,11 @@ static uint64_t a64_load(A64 *c,uint64_t address,unsigned size) {
     return v;
 }
 static void a64_store(A64 *c,uint64_t address,unsigned size,uint64_t value) {
+    if(address<c->text_end){a64_fail(c,"self-modifying executable memory is unsupported");fprintf(stderr,"%s\n",c->error);exit(2);}
     unsigned char *p=a64_pointer(c,address,size);
     for(unsigned i=0;i<size;i++)p[i]=(unsigned char)(value>>(8*i));
 }
+static int a64_backedge(A64*c){if(!c->loop_budget){a64_fail(c,"compiled loop exceeded boundary budget");return 0;}c->loop_budget--;return 1;}
 static uint64_t a64_mask(unsigned bits) {return bits==64?UINT64_MAX:((UINT64_C(1)<<bits)-1);}
 static uint64_t a64_sign(uint64_t value,unsigned bits) {
     uint64_t sign=UINT64_C(1)<<(bits-1);value&=a64_mask(bits);return (value^sign)-sign;

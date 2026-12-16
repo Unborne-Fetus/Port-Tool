@@ -174,7 +174,7 @@ static int snapshot(int load){
 }
 static void host_save_request(int request){save_request=(unsigned)request;}
 static void execute_until_boundary(void){
-    A64*c=&machine;c->yielded=0;unsigned budget=0;
+    A64*c=&machine;c->yielded=0;c->loop_budget=64000000;unsigned budget=0;
     while(!c->yielded&&!c->exited){if(c->pc==A64_RETURN){c->exited=1;break;}a64_dispatch(c);if(++budget>10000000){a64_fail(c,"compiled-call budget exceeded before applet boundary");break;}}
 }
 static void trace_frame(void){
@@ -191,7 +191,7 @@ static void trace_frame(void){
 }
 static int game_start(void){
     A64*c=&machine;memset(c,0,sizeof *c);c->base=A64_BASE;c->mem=calloc(1,A64_MEMORY);if(!c->mem)return 0;
-    memcpy(c->mem,a64_image,sizeof a64_image);c->sp=c->base+A64_MEMORY-16;c->heap=c->base+((A64_IMAGE_END+4095)&~4095u);c->rng=1;
+    memcpy(c->mem,a64_image,sizeof a64_image);c->text_end=c->base+A64_TEXT_SIZE;c->sp=c->base+A64_MEMORY-16;c->heap=c->base+((A64_IMAGE_END+4095)&~4095u);c->rng=1;
     make_directory(data_root);
     for(unsigned i=0;a64_constructors[i]&&!c->failed;i++){c->pc=c->base+a64_constructors[i];c->x[30]=A64_RETURN;execute_until_boundary();if(c->yielded&&!c->exited){a64_fail(c,"constructor unexpectedly yielded");break;}c->exited=0;}
     c->pc=c->base+A64_MAIN;c->x[0]=0;c->x[1]=0;c->x[30]=A64_RETURN;
@@ -243,7 +243,7 @@ int main(int argc,char**argv){
     if(capture&&machine.framebuffer){FILE*f=fopen(capture,"wb");if(!f){perror(capture);return 2;}fwrite(a64_pointer(&machine,machine.framebuffer,(uint64_t)machine.width*machine.height*4),4,(size_t)machine.width*machine.height,f);fclose(f);}
     if(trace_file)fclose(trace_file);
     printf("{\"status\":\"%s\",\"ticks\":%llu,\"frames\":%llu,\"window\":%s,\"presented\":%u,\"keyboard_events\":%u,\"audio_buffers\":%u,\"audio_bytes\":%llu,\"audio_device\":%s,\"saves_written\":%u,\"saves_loaded\":%u}\n",machine.failed?"failed":"exited",(unsigned long long)machine.ticks,(unsigned long long)machine.frames,
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(A64_HEADLESS)
     "true",
 #else
     "false",
