@@ -44,7 +44,14 @@ def compile_switch(source, sdk, output, compiler="clang", linker="ld.lld"):
         subprocess.run(command, check=True)
         objects.append(obj)
     elf = output / "homebrew.elf"
-    command = [linker, "-m", "aarch64elf", "-pie", "--no-dynamic-linker", "--gc-sections", "--no-undefined", "-z", "text", "--build-id=sha1", "-u", "_start", "-u", "main", "-T", str(sdk / "libnx/switch.ld"), str(gcc / "crti.o"), str(gcc / "crtbegin.o"), *map(str, objects), "--start-group", str(sdk / "libnx/lib/libnx.a"), str(lib / "libc.a"), str(lib / "libm.a"), str(gcc / "libgcc.a"), "--end-group", str(gcc / "crtend.o"), str(gcc / "crtn.o"), "-o", str(elf)]
+    linker_command = [linker]
+    if not shutil.which(linker):
+        # Windows SDKs commonly install the universal LLD under its COFF name.
+        universal = shutil.which("lld") or shutil.which("lld-link")
+        if not universal:
+            raise ValueError("Install full LLVM with the LLD ELF linker")
+        linker_command = [universal, "-flavor", "gnu"]
+    command = [*linker_command, "-m", "aarch64elf", "-pie", "--no-dynamic-linker", "--gc-sections", "--no-undefined", "-z", "text", "--build-id=sha1", "-u", "_start", "-u", "main", "-T", str(sdk / "libnx/switch.ld"), str(gcc / "crti.o"), str(gcc / "crtbegin.o"), *map(str, objects), "--start-group", str(sdk / "libnx/lib/libnx.a"), str(lib / "libc.a"), str(lib / "libm.a"), str(gcc / "libgcc.a"), "--end-group", str(gcc / "crtend.o"), str(gcc / "crtn.o"), "-o", str(elf)]
     subprocess.run(command, check=True)
     nro = output / "homebrew.nro"
     pack_nro(elf, nro)

@@ -128,6 +128,15 @@ def recover(project, options, log):
         elif runtime.is_dir():
             shutil.copytree(runtime,stage/"support",dirs_exist_ok=True)
         backend="dolrecomp"
+    elif fmt=="switch-nro" and image["architecture"]=="aarch64":
+        from .switch_arm64 import recover as recover_switch
+        symbol=settings.get("symbols_file", "")
+        if not symbol or not Path(symbol).expanduser().is_file():
+            raise ValueError("Select the matching unstripped AArch64 ELF in Symbols. NRO recovery needs verified function boundaries.")
+        generated=stage/"output"
+        switch_report=recover_switch(source,Path(symbol).expanduser(),generated)
+        backend="arm64-static-c"
+        log(f"Recovered {len(switch_report['functions'])} ARM64 functions with {len(switch_report['imports'])} explicit libnx/C ABI imports")
     elif fmt=="n64-rom" or fmt.startswith("elf") and image["architecture"]=="mips":
         if fmt!="n64-rom" and settings.get("platform")!="n64":
             raise ValueError("A MIPS ELF does not identify a console. Set platform to n64 only for an N64-compatible executable.")
@@ -173,6 +182,13 @@ def recover(project, options, log):
     files=[{"path":p.relative_to(project.root).as_posix(),"size":p.stat().st_size,"sha256":sha256(p)} for p in generated.rglob("*") if p.is_file()]
     write_json(stage/"files.json",files)
     report["recovery"]={"backend":backend,"directory":generated.relative_to(project.root).as_posix(),"run_id":run_id,"c_files":audit["c_files"],"fallback_sites":audit["fallback_sites"],"manifest":(stage/"files.json").relative_to(project.root).as_posix(),"artifact_count":len(files),"playable":False}
+    if backend=="arm64-static-c":
+        report["recovery"].update(abi=switch_report["abi"],symbols_sha256=switch_report["symbols_sha256"],
+                                  indirect_transfers=len(switch_report["indirect_transfers"]),
+                                  scope="Experimental integer ARM64 and linear framebuffer libnx subset; gameplay remains unverified for this input")
+        for blocker in report["blockers"]:
+            if blocker["id"]=="function-map":
+                blocker.update(status="resolved",detail="The matching ELF load bytes and function symbols were verified against the NRO.")
     if rsp_programs:
         report["recovery"]["static_rsp_programs"]=rsp_programs
     if powerpc_chunk is not None:
@@ -241,6 +257,8 @@ def build(project, options, log):
     stage=project.root/"builds"/(target+"-"+uuid.uuid4().hex[:10]);stage.mkdir(parents=True)
     if "mapper0" in settings.get("runtime",{}):
         return _build_mapper0(project,report,settings,source,stage,target,log)
+    if (report.get("recovery") or {}).get("backend")=="arm64-static-c":
+        return _build_switch(project,report,settings,stage,target,log)
     toolchain_args=[];runtime_args=[]
     if target=="cpu":
         recovery=report.get("recovery")
@@ -285,6 +303,33 @@ def build(project, options, log):
         output=[build_dir/p for p in artifacts]
         if any(not p.is_file() for p in output): raise RuntimeError("Build completed, but a declared output artifact is missing")
     return _record_compiled(project,report,stage,target,output)
+
+
+def _build_switch(project,report,settings,stage,target,log):
+    from .switch_arm64 import build as build_switch
+    from .runtime import _regular_inside
+    if target=="cpu" or target=="native" and os.name!="nt":
+        raise ValueError("The Switch native target currently requires Windows. Use build-switch --target headless for Linux development checks.")
+    recovery=report["recovery"];root=project.root
+    prefix=safe_member(recovery["directory"])
+    manifest=json.loads(_regular_inside(root,recovery["manifest"]).read_text(encoding="utf-8"))
+    output=stage/"output";output.mkdir()
+    for entry in manifest:
+        relative=safe_member(entry["path"])
+        if not relative.is_relative_to(prefix):
+            raise ValueError("Switch recovery manifest points outside its recovered directory")
+        path=_regular_inside(root,entry["path"])
+        if path.stat().st_size!=entry["size"] or sha256(path)!=entry["sha256"]:
+            raise ValueError("Switch generated files changed. Recover again, or use build-switch for an explicitly edited local port directory.")
+        destination=output/str(relative.relative_to(prefix));destination.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(path,destination)
+    tool="emcc" if target=="web" else "cc"
+    compiler=(shutil.which("clang") if target=="native" and not settings.get("tools",{}).get("cc") else None) or find_tool(tool,settings)
+    result=build_switch(output,"web" if target=="web" else "windows",compiler)
+    log("Compiled static ARM64 game and libnx host subset. Gameplay validation is separate.")
+    names=["index.html","player.js","game.js","game.wasm"] if target=="web" else [Path(result["output"]).name]
+    return _record_compiled(project,report,stage,target,[output/name for name in names],backend="arm64-static-c",
+                            runtime_scope=recovery["scope"])
 
 
 def verify_build(project, build_id=None):

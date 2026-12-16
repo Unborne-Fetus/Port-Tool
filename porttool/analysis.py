@@ -12,14 +12,15 @@ SCHEMA="porttool.report/1"
 
 def capabilities():
     return {"version":__version__,"game_profiles_required":False,"cpu_interpreter":False,
-        "analysis_formats":["N64 ROM (z64/v64/n64)","GameCube disc","DOL","ELF32/64","PE32/64","ZIP inventory","7-Zip inventory with optional archive dependency","RVZ identification","GBA cartridge","SNES reset-vector analysis","Genesis/Mega Drive raw cartridges"],
+        "analysis_formats":["N64 ROM (z64/v64/n64)","GameCube disc","DOL","ELF32/64","PE32/64","ZIP inventory","7-Zip inventory with optional archive dependency","RVZ identification","GBA cartridge","SNES reset-vector analysis","Genesis/Mega Drive raw cartridges","Switch NRO0"],
         "architectures":["MIPS","PowerPC","x86","x86-64","ARM","AArch64","RISC-V","65C816 reset-vector inspection","Motorola 68000"],
         "local_imports":["ZIP chips to reviewed Z80 address maps (assemble-z80 and inspect-z80)",
                          "Reviewed mapper-0 ZIP chips to static native or web game-only builds"],
         "recovery_backends":[{"id":"dolrecomp","input":"DOL / GameCube disc","status":"available with bundled compiler"},
                              {"id":"n64recomp","input":"N64 ROM with reviewed symbol map / MIPS ELF with symbols","status":"available with bundled compiler"}],
         "experimental":["Reviewed Genesis 68000 recovery (recover-genesis); audio CPU and host are separate",
-                        "Z80 static C subset (emit-z80-startup and emit-z80-board); bring a reviewed host adapter"],
+                        "Z80 static C subset (emit-z80-startup and emit-z80-board); bring a reviewed host adapter",
+                        "Switch NRO + matching ELF: integer ARM64 static C and a linear framebuffer libnx host subset"],
         "build_targets":["native CMake project","web CMake project via Emscripten","recovered PowerPC CPU library"],
         "limitations":["Architecture detection and source generation do not establish gameplay compatibility.","Graphics, sound, input, storage, boot behavior and dynamic code need a working runtime adapter.","New architectures can add backends without adding a title whitelist."]}
 
@@ -96,11 +97,12 @@ def analyze(path, name=None, limit=256*1024, log=lambda _:None):
     if image.format=="gba-rom" and code["decoder"]!="unavailable":
         from .gba import reset_graph
         code["static_reset"]=reset_graph(path,image)
-    recoverable=image.format in ("dol","gamecube-disc","n64-rom") or image.format.startswith("elf") and image.architecture=="mips"
+    recoverable=image.format in ("dol","gamecube-disc","n64-rom","switch-nro") or image.format.startswith("elf") and image.architecture=="mips"
     blockers=[{"id":"runtime-adapter","title":"Connect the console or operating-system runtime","detail":"CPU translation alone does not supply graphics, sound, input, storage or correct boot behavior.","status":"open","severity":"blocking"},
               {"id":"execution-coverage","title":"Verify executable coverage and indirect targets","detail":"Review overlays, compressed code, dynamically installed handlers and indirect calls. Instruction samples do not establish complete coverage.","status":"open","severity":"blocking"},
               {"id":"gameplay-validation","title":"Verify real gameplay on each target","detail":"Record launch, controls, audio, saving and a representative level. A successful compile is not a gameplay result.","status":"open","severity":"blocking"}]
     if image.format=="n64-rom": blockers.insert(0,{"id":"function-map","title":"Recover and review MIPS function boundaries","detail":"N64Recomp needs a symbol/function map or a suitable symbol-bearing ELF. The cartridge header is insufficient.","status":"open","severity":"blocking"})
+    if image.format=="switch-nro": blockers.insert(0,{"id":"function-map","title":"Select the matching Switch ELF symbols","detail":"The experimental ARM64 backend verifies the ELF load image against the NRO before translating reachable functions. Stripped NROs need recovered function boundaries.","status":"open","severity":"blocking"})
     if image.format=="genesis-rom":
         blockers.insert(0,{"id":"genesis-profile","title":"Review a Genesis 68000 recovery profile",
             "detail":"A native build needs reviewed 68000 targets, separate Z80 audio-program coverage, and a strict static host adapter.",
