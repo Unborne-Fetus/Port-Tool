@@ -1,0 +1,27 @@
+{
+  "schema": "porttool.switch-pcm-proof/1",
+  "target": "web",
+  "synthetic_probe": true,
+  "analyzed": true,
+  "recovered": true,
+  "compiled": true,
+  "launched": true,
+  "gameplay_tested": false,
+  "cpu_interpreter": false,
+  "input_sha256": "86ff5db0082e4247409bd074d55c3f3129853726ca2d7713f8183fbf4c1644f4",
+  "checks": {
+    "recovered_arm64_generates_expected_pcm": true,
+    "pcm_reaches_host_adapter": true,
+    "guest_buffer_release_round_trip": true,
+    "endpoint_accepts_pcm": true
+  },
+  "endpoint_available": true,
+  "endpoint_bytes": 4096,
+  "physical_listening_tested": false,
+  "limitation": "Adapter probe only. Neither proof game uses sound; physical playback is not verified.",
+  "evidence": {
+    "run": "https://github.com/Unborne-Fetus/Port-Tool/actions/runs/49841775934",
+    "revision": "73286245a4fc6cdcb00087f20dc0b7bd28f054db",
+    "game_files_published": false
+  }
+}

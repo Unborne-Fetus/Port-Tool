@@ -245,7 +245,7 @@ def main():
                    analyzed=True, recovered=True, compiled=True, launched=True,
                    gameplay_tested=True, checks=checks, saves=saves, keyboard=keyboard,
                    summary=summary, audio="Original title has no audio calls; audio runtime not game-validated",
-                   reusable=False, second_title="see separate proof receipt", web="not tried yet",
+                   general_switch_compatibility=False, second_title="see separate proof receipt", web="see separate browser proof receipt",
                    omitted_sdk_initializers=recovery['omitted_sdk_initializers'],
                    callbacks=recovery['callbacks'],
                    input_provenance="Provided local NRO/ELF; source pin not reverified" if args.nro else "Pinned unchanged upstream built for Switch, then statically recompiled")

@@ -8,6 +8,15 @@ The local tool handles analysis, source recovery and builds. The companion Site
 turns **one issue** into a prompt and a small set of files for a fresh regular
 ChatGPT chat, Codex, or Code Bot. Automatic chat control is not required.
 
+The experimental [Switch ARM64 backend](docs/SWITCH_ARM64.md) now has Windows
+and browser gameplay proofs for two unrelated MIT homebrews: `snake-nx` and
+`2048`. It translates a local NRO plus matching ELF into editable C and supplies
+a limited libnx runtime for graphics, input, local saves and PCM audio. The game
+players need no runtime ROM selection. See the linked capability matrix for
+exact behavior and limits; these results cover a 2D homebrew subset, not general
+retail Switch compatibility. All game files stay local, and existing backends
+remain available.
+
 ## Start on Windows
 
 Download the portable ZIP, extract the entire folder, and open **PortTool.exe**.

@@ -1,0 +1,67 @@
+{
+  "schema": "porttool.switch-proof/1",
+  "title": "snake-nx",
+  "upstream": {
+    "url": "https://github.com/samjones246/snake-nx.git",
+    "commit": "f417ed0311a2563025acd66ed05bf1053ec91c92",
+    "license": "MIT"
+  },
+  "target": "windows",
+  "input_sha256": "44f3544469b40c0785246456ce8151a6c3523962c40660418ac759f1b8ad3ca9",
+  "symbols_sha256": "5d9b36b7b22bf61fbb4062c33e9762c45ce84bca2321f7675d57974773ee3651",
+  "cpu_interpreter": false,
+  "analyzed": true,
+  "recovered": true,
+  "compiled": true,
+  "launched": true,
+  "gameplay_tested": true,
+  "checks": {
+    "original_framebuffer_drawn": true,
+    "direction_changes_move_snake": true,
+    "food_eaten_and_snake_grows": true,
+    "guest_score_digits_change": true,
+    "pause_stops_game_updates": true,
+    "resume_continues_updates": true,
+    "wall_collision_stops_gameplay": true,
+    "no_guest_trap": true,
+    "original_game_is_silent": true,
+    "win32_window_presents_game": true
+  },
+  "saves": {
+    "host_save_state_restores_gameplay": true,
+    "save_kind": "Build-bound host snapshot; original Snake has no save feature"
+  },
+  "keyboard": {
+    "native_keyboard_changes_gameplay": true
+  },
+  "summary": {
+    "status": "exited",
+    "ticks": 281,
+    "frames": 196,
+    "window": true,
+    "presented": 196,
+    "keyboard_events": 0,
+    "audio_buffers": 0,
+    "audio_calls": 0,
+    "audio_checksum": 0,
+    "audio_bytes": 0,
+    "audio_device": false,
+    "saves_written": 0,
+    "saves_loaded": 0
+  },
+  "audio": "Original title has no audio calls; audio runtime not game-validated",
+  "reusable": false,
+  "second_title": "see separate proof receipt",
+  "web": "not tried yet",
+  "omitted_sdk_initializers": [
+    "frame_dummy",
+    "__do_global_dtors_aux"
+  ],
+  "callbacks": [],
+  "input_provenance": "Pinned unchanged upstream built for Switch, then statically recompiled",
+  "evidence": {
+    "run": "https://github.com/Unborne-Fetus/Port-Tool/actions/runs/49841775934",
+    "revision": "73286245a4fc6cdcb00087f20dc0b7bd28f054db",
+    "game_files_published": false
+  }
+}

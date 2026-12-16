@@ -1,0 +1,41 @@
+{
+  "schema": "porttool.switch-web-proof/1",
+  "title": "snake",
+  "target": "web",
+  "input_sha256": "cdd01b9412fd985153db49eb0cf82ad7c718027896edc7bff1dcdfe6bb131d86",
+  "symbols_sha256": "163bd2f3c6417e7cfd6044128cb72a20385262ae92860fa3ce494278ec0c2ef5",
+  "cpu_interpreter": false,
+  "analyzed": true,
+  "recovered": true,
+  "compiled": true,
+  "launched": true,
+  "gameplay_tested": true,
+  "checks": {
+    "canvas_draws_original_game": true,
+    "keyboard_moves_snake": true,
+    "eating_grows_snake_and_changes_score": true,
+    "pause_stops_updates": true,
+    "resume_changes_gameplay": true,
+    "wasm_host_state_round_trip": true,
+    "pointer_control_reaches_wall": true,
+    "indexeddb_state_survives_page_reload": true,
+    "no_guest_trap": true,
+    "persistent_browser_storage": true,
+    "no_game_input_picker": true,
+    "no_external_page_requests": true,
+    "no_browser_exceptions": true,
+    "normal_browser_clock_updates_gameplay": true
+  },
+  "host": "Real Chromium/WASM/Canvas with DOM keyboard and pointer events; controlled frame clock",
+  "audio": "Both proof games are silent; game audio not validated",
+  "storage": "Browser-local IndexedDB, separated by input hash; host states are build-bound",
+  "limitations": [
+    "Scoped libnx subset; not general Switch compatibility",
+    "No manual human playtest or physical controller/audio test"
+  ],
+  "evidence": {
+    "run": "https://github.com/Unborne-Fetus/Port-Tool/actions/runs/49841775934",
+    "revision": "73286245a4fc6cdcb00087f20dc0b7bd28f054db",
+    "game_files_published": false
+  }
+}

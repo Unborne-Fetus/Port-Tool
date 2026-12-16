@@ -1,0 +1,78 @@
+{
+  "schema": "porttool.switch-proof/1",
+  "title": "2048",
+  "upstream": {
+    "url": "https://github.com/BernardoGiordano/2048.git",
+    "commit": "d282ee4e5e77475b33606c7b994ad2629d78c795",
+    "license": "MIT"
+  },
+  "target": "windows",
+  "input_sha256": "55be4027327a1ea52ba90e08a8e2ea0290578de74883838bed675bee9e2bd627",
+  "symbols_sha256": "df58c5abb8c25794913d660125695fd71cb8b25db21f9d8e9ea45094299cb7cc",
+  "cpu_interpreter": false,
+  "analyzed": true,
+  "recovered": true,
+  "compiled": true,
+  "launched": true,
+  "gameplay_tested": true,
+  "checks": {
+    "original_font_and_grid_rendered": true,
+    "initial_board_has_two_tiles": true,
+    "directions_move_and_merge_tiles": true,
+    "guest_score_text_changes": true,
+    "original_save_file_is_68_bytes": true,
+    "original_save_reloads_same_gameplay": true,
+    "loaded_losing_board_rejects_moves": true,
+    "restart_button_resets_game": true,
+    "loaded_win_and_loss_titles_render": true,
+    "no_guest_trap": true,
+    "original_game_is_silent": true,
+    "win32_window_presents_game": true
+  },
+  "saves": {
+    "save_kind": "Original game filesystem save, including process restart"
+  },
+  "keyboard": {
+    "native_keyboard_changes_gameplay": true
+  },
+  "summary": {
+    "status": "exited",
+    "ticks": 11,
+    "frames": 10,
+    "window": true,
+    "presented": 10,
+    "keyboard_events": 0,
+    "audio_buffers": 0,
+    "audio_calls": 0,
+    "audio_checksum": 0,
+    "audio_bytes": 0,
+    "audio_device": false,
+    "saves_written": 0,
+    "saves_loaded": 0
+  },
+  "audio": "Original title has no audio calls; audio runtime not game-validated",
+  "reusable": false,
+  "second_title": "see separate proof receipt",
+  "web": "not tried yet",
+  "omitted_sdk_initializers": [
+    "frame_dummy",
+    "_GLOBAL__sub_I_eh_alloc.cc",
+    "_GLOBAL__sub_I_eh_globals.cc",
+    "__do_global_dtors_aux",
+    "_GLOBAL__sub_D_eh_alloc.cc",
+    "_GLOBAL__sub_D_eh_globals.cc"
+  ],
+  "callbacks": [
+    {
+      "site": 4048,
+      "target": 1668,
+      "symbol": "_ZNSt13unordered_mapIj7color_tSt4hashIjESt8equal_toIjESaISt4pairIKjS0_EEED2Ev"
+    }
+  ],
+  "input_provenance": "Pinned unchanged upstream built for Switch, then statically recompiled",
+  "evidence": {
+    "run": "https://github.com/Unborne-Fetus/Port-Tool/actions/runs/49841775934",
+    "revision": "73286245a4fc6cdcb00087f20dc0b7bd28f054db",
+    "game_files_published": false
+  }
+}

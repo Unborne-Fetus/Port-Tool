@@ -19,11 +19,12 @@ def capabilities():
         "local_imports":["ZIP chips to reviewed Z80 address maps (assemble-z80 and inspect-z80)",
                          "Reviewed mapper-0 ZIP chips to static native or web game-only builds"],
         "recovery_backends":[{"id":"dolrecomp","input":"DOL / GameCube disc","status":"available with bundled compiler"},
-                             {"id":"n64recomp","input":"N64 ROM with reviewed symbol map / MIPS ELF with symbols","status":"available with bundled compiler"}],
+                             {"id":"n64recomp","input":"N64 ROM with reviewed symbol map / MIPS ELF with symbols","status":"available with bundled compiler"},
+                             {"id":"arm64-static-c","input":"Switch NRO0 with matching symbol-bearing ELF","status":"experimental libnx framebuffer subset; two unrelated homebrew gameplay proofs"}],
         "experimental":["Reviewed Genesis 68000 recovery (recover-genesis); audio CPU and host are separate",
                         "Z80 static C subset (emit-z80-startup and emit-z80-board); bring a reviewed host adapter",
-                        "Switch NRO + matching ELF: integer ARM64 static C and a linear framebuffer libnx host subset"],
-        "build_targets":["native CMake project","web CMake project via Emscripten","recovered PowerPC CPU library"],
+                        "Switch NRO + matching ELF: integer/scalar FP ARM64 static C, vector transfers, and a linear framebuffer libnx host subset"],
+        "build_targets":["native CMake project","web CMake project via Emscripten","recovered PowerPC CPU library","experimental Switch libnx Windows/web player"],
         "limitations":["Architecture detection and source generation do not establish gameplay compatibility.","Graphics, sound, input, storage, boot behavior and dynamic code need a working runtime adapter.","New architectures can add backends without adding a title whitelist."]}
 
 
