@@ -190,3 +190,13 @@ For local browser QA, install optional `playwright==1.66.0` and Chromium, then r
 `--profile` and `--receipt`. It exercises a controlled frame clock for reproducible
 steps and a separate ordinary browser clock check. `scripts/verify_switch_pcm.py`
 checks the audio bridge. Neither script uploads game data.
+
+### NSP and XCI intake
+
+Analyze accepts an unpacked NSP (PFS0) or XCI (gamecard HEAD and HFS0
+partitions) and inventories its bounded directory. It reports counts and
+types only, does not open embedded content or entitlement files, and does not
+authenticate packages. No keys, decryption, conversion, execution, or build
+are provided for these container types. An NRO-like name inside a catalog
+does not establish executable content. For the tested homebrew path, import
+a separately supplied unencrypted NRO and its own matching unstripped ELF.

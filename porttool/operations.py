@@ -105,6 +105,9 @@ def _powerpc_partition(image, runtime):
 
 def recover(project, options, log):
     source,settings=verify_source(project);report=project.report();image=report["image"]
+    if report["image"]["format"] in ("switch-nsp", "switch-xci"):
+        from .switch_container import LIMIT
+        raise ValueError(LIMIT)
     run_id=uuid.uuid4().hex[:12];stage=project.root/"recovery"/run_id;stage.mkdir(parents=True)
     fmt=image["format"]; lowered=[]; exclusions={}; powerpc_chunk=None; rsp_programs=[]; n64_options={}
     if fmt in ("dol","gamecube-disc"):
@@ -253,6 +256,9 @@ def _build_mapper0(project, report, settings, source, stage, target, log):
 
 def build(project, options, log):
     source,settings=verify_source(project);report=project.report();target=options.get("target","native")
+    if report["image"]["format"] in ("switch-nsp", "switch-xci"):
+        from .switch_container import LIMIT
+        raise ValueError(LIMIT)
     if target not in ("native","web","cpu"): raise ValueError("Target must be native, web, or cpu")
     stage=project.root/"builds"/(target+"-"+uuid.uuid4().hex[:10]);stage.mkdir(parents=True)
     if "mapper0" in settings.get("runtime",{}):

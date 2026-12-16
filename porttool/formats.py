@@ -288,6 +288,20 @@ def _gba(r, h):
 def probe(path):
     r=Reader(Path(path))
     try:
+        from .switch_container import LIMIT, probe_switch_container
+        try:
+            pfs = r.read(0, min(4, r.size))
+            if pfs == b"PFS0":
+                container = probe_switch_container(r.read, r.size, pfs)
+            elif r.size >= 0x104 and r.read(0x100, 4) == b"HEAD":
+                container = probe_switch_container(r.read, r.size, r.read(0, min(0x140, r.size)))
+            else:
+                container = None
+        except ValueError as error:
+            raise FormatError(str(error)) from error
+        if container:
+            kind, inventory = container
+            return Image(kind, "unknown", "switch", "little", metadata=inventory, warnings=[LIMIT])
         h=r.read(0,min(0x440,r.size))
         if len(h)>=0x80 and h[0x10:0x14]==b"NRO0":
             from .switch_arm64 import read_nro
