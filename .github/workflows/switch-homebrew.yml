@@ -1,6 +1,15 @@
 name: Switch homebrew Windows proof
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/switch-homebrew.yml'
+      - 'porttool/arm64.py'
+      - 'porttool/switch_arm64.py'
+      - 'porttool/templates/switch_arm64/**'
+      - 'scripts/switch_sdk.py'
+      - 'scripts/verify_switch_homebrew.py'
 permissions:
   contents: read
 concurrency:
