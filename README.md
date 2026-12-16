@@ -55,7 +55,7 @@ architecture of a retro game embedded inside that executable.
 
 ## Retro expansion
 
-The local home screen and `porttool capabilities` list the sixteen expansion
+The local home screen and `porttool capabilities` list the seventeen expansion
 platforms, with separate identification, analysis, and experimental proof
 stages. No platform-level row promises playable retail games. Only a
 title-specific test receipt can establish actual gameplay for a given build.
@@ -412,3 +412,16 @@ GBA analysis checks the cartridge header and follows a bounded set of direct
 ARM and Thumb reset paths. Same-block ROM literals can establish some
 mode-switch targets. The report lists unresolved indirect transfers instead
 of treating a disassembly sweep as a complete function map.
+
+## DS-era static callback work
+
+Nintendo DS and the ten previously partial Windows/web callback routes are documented in
+[DS-era console work](docs/CONSOLE_PORTS.md). They add strict static lowering,
+limited graphics/control/audio adapters, and local host snapshots. They do not
+establish complete console or arbitrary-game compatibility; PS2/PSP results
+are explicitly labeled ABI fixtures. Existing backends remain available.
+
+Use `recompile-homebrew` and `build-homebrew` for these local experimental
+players. The dedicated workflow verifies real Windows windows before browser
+players and publishes metadata only. Game inputs, embedded builds and saves
+stay outside the repository and Site.

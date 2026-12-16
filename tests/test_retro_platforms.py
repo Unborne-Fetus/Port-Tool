@@ -51,11 +51,11 @@ def raw(cooked, mode=1):
     return b
 
 class RetroPlatformTests(unittest.TestCase):
-    def test_explicit_sixteen_scope(self):
+    def test_explicit_seventeen_scope(self):
         rows = capabilities()["retro_platforms"]
-        self.assertEqual(len(rows),16)
+        self.assertEqual(len(rows),17)
         self.assertEqual({r["id"] for r in rows}, {
-            "gb","gbc","gba","snes","sms","game-gear","genesis","sega-cd","sega-32x",
+            "gb","gbc","gba","nds","snes","sms","game-gear","genesis","sega-cd","sega-32x",
             "saturn","dreamcast","ps1","ps2","psp","pce","neogeo"})
         self.assertTrue(all(not r["gameplay_verified"] for r in rows))
 

@@ -1,0 +1,53 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Port Tool local homebrew player</title>
+<style>body{margin:0;background:#151923;color:#eff3fa;font:16px system-ui;text-align:center}main{max-width:900px;margin:auto;padding:20px}canvas{max-width:94vw;max-height:72vh;image-rendering:pixelated;border:1px solid #8992a6;touch-action:none}button{font:inherit;padding:10px;margin:4px}#controls{display:flex;justify-content:center;flex-wrap:wrap}p{line-height:1.5}</style>
+<main><h1>Local homebrew player</h1><button id="start">Play</button><button id="save" disabled>Save state</button><button id="load" disabled>Load state</button><button id="restart">Restart</button>
+<p id="status" role="status">Ready. Press Play.</p><canvas id="screen" width="256" height="384" tabindex="0" aria-label="Game screen"></canvas>
+<div id="controls"><button data-key="ArrowLeft">←</button><button data-key="ArrowUp">↑</button><button data-key="ArrowDown">↓</button><button data-key="ArrowRight">→</button><button data-key="KeyZ">A</button><button data-key="KeyX">B</button><button data-key="Enter">Start</button></div>
+<p>Arrows/WASD: move · Z/X: A/B · Enter: Start · Space: Select · Q/E: L/R.<br>For DS, touch the lower screen. Saves stay in this browser and belong to this build.</p></main>
+<script>
+'use strict';
+(()=>{
+ const $=id=>document.getElementById(id),canvas=$('screen'),ctx=canvas.getContext('2d',{alpha:false});
+ const map={KeyZ:1,KeyX:2,Space:4,Enter:8,ArrowRight:16,KeyD:16,ArrowLeft:32,KeyA:32,ArrowUp:64,KeyW:64,ArrowDown:128,KeyS:128,KeyE:256,KeyQ:512};
+ const held=new Set();let game,running=false,paused=false,image,last=0,audio,audioEnd=0,audioBuffers=0,touch=[0,0,0],db;
+ const id='@BUILD_ID@',status=text=>$('status').textContent=text;
+ const bytes=Uint8Array.from(atob('@WASM@'),c=>c.charCodeAt(0));
+ function message(){const p=game.pt_error(),b=new Uint8Array(game.memory.buffer);let e=p;while(b[e])e++;return new TextDecoder().decode(b.subarray(p,e));}
+ function render(){const w=game.pt_width(),h=game.pt_height();if(!w||!h)return;
+  if(!image||image.width!==w||image.height!==h){canvas.width=w;canvas.height=h;image=ctx.createImageData(w,h);}
+  image.data.set(new Uint8Array(game.memory.buffer,game.pt_pixels(),w*h*4));ctx.putImageData(image,0,0);
+ }
+ function advance(){let buttons=0;for(const code of held)buttons|=map[code]||0;
+  try{if(!game.pt_step(buttons,...touch))throw Error(message());render();
+   const n=game.pt_audio_count();if(n&&audio?.state==='running'){
+    const b=audio.createBuffer(1,n,44100),samples=new Int16Array(game.memory.buffer,game.pt_pcm(),n),out=b.getChannelData(0);for(let i=0;i<n;i++)out[i]=samples[i]/32768;
+    const source=audio.createBufferSource();source.buffer=b;source.connect(audio.destination);const when=Math.max(audio.currentTime,audioEnd);source.start(when);audioEnd=when+n/44100;audioBuffers++;
+   }
+  }catch(error){running=false;status('Game stopped: '+error.message);throw error;}}
+ function tick(now){if(!running)return;if(!paused&&now-last>=1000/60-1){last=now;try{advance();}catch{return;}}
+  requestAnimationFrame(tick);
+ }
+ async function database(){if(db)return db;db=await new Promise((resolve,reject)=>{const req=indexedDB.open('PortToolLocalStates',1);req.onupgradeneeded=()=>req.result.createObjectStore('states');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});return db;}
+ async function store(value){const database_=await database();return new Promise((resolve,reject)=>{const tx=database_.transaction('states',value?'readwrite':'readonly'),s=tx.objectStore('states');let result;
+  const request=value?s.put(value,id):s.get(id);request.onsuccess=()=>result=request.result;tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}
+ $('start').onclick=async()=>{try{$('start').disabled=true;status('Starting…');game=(await WebAssembly.instantiate(bytes,{})).instance.exports;
+  const Audio=window.AudioContext||window.webkitAudioContext;if(Audio){audio=new Audio();await audio.resume();}
+  if(!game.pt_init())throw Error(message());running=true;$('save').disabled=$('load').disabled=false;status('Playing.');canvas.focus();requestAnimationFrame(tick);
+ }catch(error){status('Could not start: '+error.message);$('start').disabled=false;}};
+ $('save').onclick=async()=>{try{const p=game.pt_save(),n=game.pt_state_size();await store(new Uint8Array(game.memory.buffer,p,n).slice().buffer);status('Saved locally in this browser.');canvas.focus();}catch(error){status('Save failed: '+error.message);}};
+ $('load').onclick=async()=>{try{const value=await store();if(!value)throw Error('No state exists for this build.');if(value.byteLength!==game.pt_state_size())throw Error('Incompatible state.');
+  new Uint8Array(game.memory.buffer,game.pt_save(),value.byteLength).set(new Uint8Array(value));if(!game.pt_load(value.byteLength))throw Error('State failed validation.');held.clear();touch[2]=0;render();status('Loaded local state.');canvas.focus();
+ }catch(error){status('Load failed: '+error.message);}};
+ $('restart').onclick=()=>location.reload();
+ addEventListener('keydown',event=>{if(map[event.code]&&running){event.preventDefault();held.add(event.code);}});
+ addEventListener('keyup',event=>{if(map[event.code]){event.preventDefault();held.delete(event.code);}});
+ addEventListener('blur',()=>{held.clear();touch[2]=0;});
+ function pointer(event){const r=canvas.getBoundingClientRect();touch=[Math.max(0,Math.min(255,Math.floor((event.clientX-r.left)*256/r.width))),Math.max(0,Math.min(191,Math.floor((event.clientY-r.top)*canvas.height/r.height)-192)),Number(event.clientY>=r.top+r.height/2)];}
+ canvas.addEventListener('pointerdown',event=>{event.preventDefault();canvas.setPointerCapture(event.pointerId);pointer(event);});
+ canvas.addEventListener('pointermove',event=>{if(event.buttons)pointer(event);});
+ for(const name of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(name,()=>touch[2]=0);
+ for(const button of document.querySelectorAll('[data-key]')){button.onpointerdown=event=>{event.preventDefault();button.setPointerCapture(event.pointerId);held.add(button.dataset.key);};for(const name of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(name,()=>held.delete(button.dataset.key));}
+ window.portToolPlayer={get running(){return running;},get module(){return game;},get audioBuffers(){return audioBuffers;},pause(value=true){paused=!!value;},step(){if(!running)throw Error('Player is stopped');advance();}};
+})();
+</script></html>

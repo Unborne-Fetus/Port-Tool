@@ -39,3 +39,8 @@ The opt-in proof downloads a pinned [devkitPro](https://devkitpro.org/) SDK into
 local scratch and builds with [LLVM/Clang](https://llvm.org/). SDKs and homebrew
 game files are not bundled with Port Tool. Source pins, licenses, exact scope,
 and local-only verification are documented in [Switch ARM64](docs/SWITCH_ARM64.md).
+
+The DS-era static callback compilers, peripheral subsets, presentation runtime
+and original assembly fixtures are MIT licensed. Their hardware/API references
+and explicit limits are in [DS-era console work](docs/CONSOLE_PORTS.md).
+Fixture inputs, generated game ports and snapshots are not bundled or uploaded.

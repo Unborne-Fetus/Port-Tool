@@ -19,3 +19,9 @@ test('credentials, binary types, traversal and checksum mismatches cannot enter 
  await assert.rejects(validateFiles([{path:'source.c',content:'Bearer abcdefghijklmnopqrstuvwxyz',sha256:'0'.repeat(64)}]));
  const bad=structuredClone(exchange);bad.files[0].content+='changed';await assert.rejects(validateExchange(bad));
 });
+test('generated C and HTML containing embedded local game data cannot be exchanged',async()=>{
+ for(const content of ['/* PORTTOOL_PRIVATE_GAME_DATA */\nunsigned char image[]={1,2};','<!-- PORTTOOL_PRIVATE_GAME_DATA -->\n<html>']){
+  const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(content)))).map(n=>n.toString(16).padStart(2,'0')).join('');
+  await assert.rejects(validateFiles([{path:'generated.c',content,sha256}]),/stay local/);
+ }
+});

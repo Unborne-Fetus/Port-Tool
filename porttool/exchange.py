@@ -39,6 +39,7 @@ def safe_path(value):
 
 def check_text(content):
     if not isinstance(content,str) or "\0" in content:raise ValueError("Selected files must be UTF-8 text without binary data")
+    if re.search(r'(?m)^\s*(?:/\*|<!--)\s*PORTTOOL_PRIVATE_GAME_DATA\b',content):raise ValueError('Generated sources and players containing local game data stay local. Select handwritten source or a metadata receipt.')
     if len(content.encode("utf-8"))>MAX_FILE:raise ValueError("Select text files or snippets up to 256 KiB each")
     if SECRETS.search(content):raise ValueError("A selected file appears to contain a credential. Keep it local or provide a redacted snippet.")
     if re.search(r"#session=[A-Za-z0-9_-]{16,}",content):raise ValueError("Local session credentials stay local")

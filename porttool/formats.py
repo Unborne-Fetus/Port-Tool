@@ -348,6 +348,9 @@ def probe(path):
                              warnings=[sony.get("reason", "Executable identity and load mapping do not prove playable support.")])
         if h.startswith(b"\x7fELF"): return _elf(r)
         if h.startswith(b"MZ"): return _pe(r)
+        from .nds import probe_nds
+        ds=probe_nds(r,h)
+        if ds is not None:return ds
         if len(h)>=0xc0:
             gba=_gba(r,h)
             if gba is not None: return gba

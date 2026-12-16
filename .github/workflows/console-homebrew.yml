@@ -1,0 +1,74 @@
+name: DS-era bounded gameplay proofs
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/console-homebrew.yml'
+      - 'porttool/homebrew.py'
+      - 'porttool/static_callback.py'
+      - 'porttool/nds.py'
+      - 'porttool/templates/portable/**'
+      - 'scripts/verify_console_homebrew.py'
+      - 'tests/portable_fixture.py'
+      - 'tests/test_homebrew.py'
+permissions:
+  contents: read
+concurrency:
+  group: ds-era-homebrew-proof
+  cancel-in-progress: false
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ilammy/msvc-dev-cmd@v1
+      - run: python -m pip install -e .
+      - name: Verify all eleven statically compiled callback fixtures
+        run: |
+          python -m unittest discover -s tests -p test_homebrew.py -v
+          python -m unittest discover -s tests -p test_static_callback.py -v
+      - name: Exercise actual Windows EXEs, GDI, keyboard, touch and save files
+        shell: pwsh
+        run: python scripts/verify_console_homebrew.py --target windows --compiler clang --scratch "$env:RUNNER_TEMP/console-private" --receipts console-proof
+      - name: Publish metadata only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Console-Windows-Metadata
+          path: console-proof/*.json
+          if-no-files-found: warn
+      - name: Remove all local game and save files
+        if: always()
+        shell: pwsh
+        run: Remove-Item -Recurse -Force "$env:RUNNER_TEMP/console-private" -ErrorAction SilentlyContinue
+  browser-after-windows:
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '4.0.19'
+      - run: python -m pip install -e . playwright==1.66.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Exercise single-file players, actual Canvas/keyboard and persistent saves
+        run: python scripts/verify_console_homebrew.py --target web --compiler "$(dirname "$(command -v emcc)")/../bin/clang" --scratch "$RUNNER_TEMP/console-private" --receipts console-proof
+      - name: Publish metadata only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Console-Web-Metadata
+          path: console-proof/*.json
+          if-no-files-found: warn
+      - name: Remove all local game files and browser saves
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/console-private"

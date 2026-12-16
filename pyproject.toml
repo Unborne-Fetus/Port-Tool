@@ -19,7 +19,7 @@ porttool = "porttool.cli:main"
 packages = ["porttool"]
 
 [tool.setuptools.package-data]
-porttool = ["mapper0_support/*", "templates/switch_arm64/*", "templates/sega8/*"]
+porttool = ["mapper0_support/*", "templates/switch_arm64/*", "templates/sega8/*", "templates/portable/*"]
 
 [tool.setuptools.data-files]
 "share/porttool/web" = ["web/index.html", "web/style.css", "web/app.js"]
