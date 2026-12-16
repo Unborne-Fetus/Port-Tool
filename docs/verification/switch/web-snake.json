@@ -34,8 +34,8 @@
     "No manual human playtest or physical controller/audio test"
   ],
   "evidence": {
-    "run": "https://github.com/Unborne-Fetus/Port-Tool/actions/runs/49841775934",
-    "revision": "73286245a4fc6cdcb00087f20dc0b7bd28f054db",
+    "run": "https://github.com/Unborne-Fetus/Port-Tool/actions/runs/49847013679",
+    "revision": "29b5e9f589abb6703a3fcf00ff55f3b882e4b4f3",
     "game_files_published": false
   }
 }
