@@ -56,7 +56,7 @@ int main(void) {
     assert(s.sp==0x9900 && s.a==0 && s.f==0x44 && s.interrupt_mode==1 && s.b==0);
     assert(s.pc==26 && s.h==0x80 && s.l==2 && writes==3 && s.cycles==120);
     assert(ram[0x8000]==0 && ram[0x8001]==0);
-    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_UNSUPPORTED);
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
     s.a=0x7f; s.f=0; porttool_z80_add(&s,1,0);
     assert(s.a==0x80 && s.f==0x94);
     s.a=0xff; s.f=0; porttool_z80_add(&s,1,0);
@@ -126,6 +126,51 @@ int main(void){
     assert(porttool_z80_run(&s,2,0,r,w)==PORTTOOL_Z80_BUDGET);
     assert(s.pc==25 && s.cycles==37 && s.c==0 && s.h==0x7f && s.l==0xff);
     assert(s.d==0x90 && s.e==0xff && ram[0x9100]==7 && ram[0x9101]==1);
+}
+''')
+            out=root/("probe.exe" if sys.platform=="win32" else "probe")
+            subprocess.run([shutil.which("cc") or shutil.which("clang"),"-std=c11","-Wall","-Wextra","-Werror",
+                            str(harness),"-o",str(out)],check=True)
+            subprocess.run([str(out)],check=True,cwd=root)
+
+    def test_ei_delay_im1_nmi_and_halt_resume(self):
+        chips={0:bytes.fromhex("310090 ed56 fb 00 76"),0x38:bytes.fromhex("ed4d"),0x66:bytes.fromhex("ed45")}
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp); archive=root/"int.zip"; layout=root/"map.json"
+            table=[]
+            with ZipFile(archive,"w") as z:
+                for address,data in chips.items():
+                    name=f"code-{address}"
+                    z.writestr(name,data)
+                    table.append({"cpu":"main","member":name,"size":len(data),
+                                  "address":address,"sha256":hashlib.sha256(data).hexdigest()})
+            layout.write_text(json.dumps({"schema":"porttool.arcade-z80-layout/1","chips":table}))
+            maps=root/"maps"; assemble_z80(archive,layout,maps)
+            emit_z80(maps,"main",[0,0x38,0x66],root/"startup.c")
+            harness=root/"harness.c"
+            harness.write_text('''
+#include "startup.c"
+#include <assert.h>
+static uint8_t ram[65536];
+static uint8_t r(void *bus,uint16_t addr){(void)bus;return ram[addr];}
+static void w(void *bus,uint16_t addr,uint8_t value){(void)bus;ram[addr]=value;}
+int main(void){
+    PortToolZ80 s={0};
+    assert(porttool_z80_run(&s,3,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(s.pc==6 && s.iff==3 && s.ei_delay==1 && s.cycles==22);
+    assert(porttool_z80_interrupt(&s,0,0,w)==0 && s.sp==0x9000);
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(porttool_z80_interrupt(&s,0,0,w)==1 && s.pc==0x38 && s.cycles==39);
+    assert(s.sp==0x8ffe && ram[0x8ffe]==7 && s.iff==0);
+    assert(porttool_z80_run(&s,2,0,r,w)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
+    assert(s.pc==8 && s.halted && s.cycles==57);
+    assert(porttool_z80_interrupt(&s,1,0,w)==1 && s.pc==0x66 && !s.halted);
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_BUDGET && s.pc==8 && s.cycles==82);
+    s.iff=3; s.interrupt_mode=0;
+    assert(porttool_z80_interrupt(&s,0,0,w)==-1 && s.cycles==82);
+    assert(porttool_z80_interrupt(&s,1,0,w)==1 && s.iff==2);
+    assert(porttool_z80_interrupt(&s,1,0,w)==1 && s.iff==2);
+    assert(porttool_z80_run(&s,2,0,r,w)==PORTTOOL_Z80_BUDGET && s.iff==3 && s.pc==8);
 }
 ''')
             out=root/("probe.exe" if sys.platform=="win32" else "probe")

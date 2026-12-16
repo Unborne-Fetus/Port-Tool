@@ -12,6 +12,7 @@ typedef struct {
     uint16_t pc, sp;
     uint8_t a, f, b, c, d, e, h, l, interrupt_mode, iff;
     uint8_t a_alt, f_alt, b_alt, c_alt, d_alt, e_alt, h_alt, l_alt;
+    uint8_t ei_delay, halted;
     uint64_t cycles;
 } PortToolZ80;
 typedef uint8_t (*PortToolZ80Read)(void *, uint16_t);
@@ -119,6 +120,24 @@ static inline void porttool_z80_cb_test(PortToolZ80 *s,uint8_t v,unsigned bit) {
     unsigned set=v&(1u<<bit);
     s->f=(s->f&1)|0x10|(v&0x28)|(set ? (bit==7 ? 0x80 : 0) : 0x44);
 }
+/* Board timing and delivery are the caller's responsibility. 1=accepted,
+ * 0=temporarily masked, -1=unsupported maskable interrupt mode. */
+int porttool_z80_interrupt(PortToolZ80 *s, unsigned nmi, void *bus, PortToolZ80Write write8) {
+    if (!nmi && (!(s->iff & 1) || s->ei_delay)) return 0;
+    if (!nmi && s->interrupt_mode != 1) return -1;
+    porttool_z80_push(s,bus,write8,s->pc);
+    s->halted=0;
+    if (nmi) {
+        s->iff &= 2;
+        s->pc=0x0066;
+        s->cycles+=11;
+    } else {
+        s->iff=0;
+        s->pc=0x0038;
+        s->cycles+=13;
+    }
+    return 1;
+}
 int porttool_z80_run(PortToolZ80 *s, unsigned budget, void *bus,
                      PortToolZ80Read read8, PortToolZ80Write write8) {
     (void)read8; (void)write8; (void)bus; (void)porttool_z80_szp;
@@ -127,6 +146,7 @@ int porttool_z80_run(PortToolZ80 *s, unsigned budget, void *bus,
     (void)porttool_z80_logic; (void)porttool_z80_rotate_a; (void)porttool_z80_hl_alu;
     (void)porttool_z80_copy_byte; (void)porttool_z80_cb_rotate; (void)porttool_z80_cb_test;
     for (;;) {
+        if (s->halted) return PORTTOOL_Z80_HALT_NEEDS_INTERRUPT;
         if (budget == 0) return PORTTOOL_Z80_BUDGET;
         --budget;
         switch (s->pc) {
@@ -149,8 +169,8 @@ def _body(pc, data):
     if op == 0x00:
         return commit("", 4)
     if op == 0x76:
-        return (f"s->cycles += 4; s->pc = 0x{fall:04x}; "
-                "return PORTTOOL_Z80_HALT_NEEDS_INTERRUPT;")
+        return (f"s->cycles += 4; s->pc = 0x{fall:04x}; s->halted=1; "
+                "if (s->ei_delay) --s->ei_delay; return PORTTOOL_Z80_HALT_NEEDS_INTERRUPT;")
     if op in (0x01, 0x11, 0x21, 0x31):
         if op == 0x31:
             return commit(f"s->sp = 0x{target():04x};", 10)
@@ -223,7 +243,12 @@ def _body(pc, data):
             return commit(f"write8(bus, (s->h<<8) | s->l, {result});",15)
         return commit(f"s->{reg} = {result};",8)
     if op == 0xF3:
-        return commit("s->iff = 0;", 4)
+        return commit("s->iff = 0; s->ei_delay=0;", 4)
+    if op == 0xFB:
+        return commit("s->iff = 3; s->ei_delay=2;", 4)
+    if op == 0xED and data[1] in (0x45,0x4D):
+        return ("s->pc=porttool_z80_pop(s,bus,read8); s->iff=(s->iff&2)|((s->iff>>1)&1);"
+                " s->cycles+=14; break;")
     if 0xA0 <= op <= 0xB7 or op in (0xE6,0xEE,0xF6):
         if op >= 0xC0:
             arg,cycles=f"0x{data[1]:02x}",7
@@ -317,7 +342,8 @@ def emit_z80(directory: Path, cpu: str, entries: list[int], output: Path) -> dic
             translated += 1
     if not translated:
         raise ValueError("None of the reachable instructions match the reviewed Z80 startup subset")
-    lines.append("        default: return PORTTOOL_Z80_UNSUPPORTED;\n        }\n    }\n}\n")
+    lines.append("        default: return PORTTOOL_Z80_UNSUPPORTED;\n        }\n"
+                 "        if (s->ei_delay) --s->ei_delay;\n    }\n}\n")
     with output.open("x", encoding="utf-8", newline="\n") as f:
         f.write("".join(lines))
     return {"schema":"porttool.arcade-z80-startup-c/1", "cpu":cpu,

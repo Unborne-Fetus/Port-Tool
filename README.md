@@ -231,3 +231,8 @@ If compiling a large GameCube runtime hits compiler memory limits, set
 default 4096). Recover again to regenerate the chunks and matching dispatch
 header together. This changes compilation units, not the selected CPU or
 floating-point semantics. Check runtime behavior and performance again.
+
+The startup C ABI also exposes an explicit interrupt entry point for a host
+that already schedules a board. It supports the CPU-level NMI and IM 1
+entry paths, EI delay, and return-from-interrupt state. It does not schedule a
+board, implement daisy-chain acknowledgement, or handle IM 0 or IM 2.
