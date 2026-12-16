@@ -9,6 +9,9 @@ import sys
 import tempfile
 import unittest
 
+from lz4 import block
+
+from porttool.analysis import analyze
 from porttool.formats import FormatError, probe
 from porttool.operations import perform
 from porttool.projects import Workspace
@@ -16,24 +19,27 @@ from porttool.switch_arm64 import ELF, recover
 from test_arm64 import original_arm64_fixture
 
 
-def pack_fixture(path, elf_path):
-    """Write uncompressed hashed NSO0 from independently authored ELF bytes."""
+def pack_fixture(path, elf_path, flags=0, transform=None):
+    """Write raw or standard LZ4-block hashed NSO0 from independently authored ELF bytes."""
     elf = ELF(elf_path)
     blob = bytearray(0x100)
-    struct.pack_into("<4sIII", blob, 0, b"NSO0", 0, 0, 0x38)
+    struct.pack_into("<4sIII", blob, 0, b"NSO0", 0, 0, 0x38 | flags)
     for i, load in enumerate(elf.segments):
         raw = load["data"]
         blob.extend(bytes(16))  # File offsets deliberately differ from mapped addresses.
         struct.pack_into("<III", blob, 0x10 + i * 16, len(blob), load["address"], len(raw))
-        struct.pack_into("<I", blob, 0x60 + 4 * i, len(raw))
+        if flags and i < 2:  # Standard Switchbrew alignment markers.
+            struct.pack_into("<I", blob, 0x1c + i * 16, 1)
+        payload = block.compress(transform(i, raw) if transform else raw, store_size=False) if flags & (1 << i) else raw
+        struct.pack_into("<I", blob, 0x60 + 4 * i, len(payload))
         blob[0xa0 + i * 32:0xc0 + i * 32] = hashlib.sha256(raw).digest()
-        blob.extend(raw)
+        blob.extend(payload)
     struct.pack_into("<I", blob, 0x3c, elf.segments[2]["size"] - len(elf.segments[2]["data"]))
     path.write_bytes(blob)
     return blob
 
 
-def graphics_fixture(root):
+def graphics_fixture(root, flags=0):
     """Draw green at rest and red on input; write Framebuffer/PadState to BSS."""
     _, path = original_arm64_fixture(root)
     elf = bytearray(path.read_bytes())
@@ -98,18 +104,24 @@ def graphics_fixture(root):
     struct.pack_into("<Q", elf, 0x4400 + 5 * 64 + 32, (len(hooks) + 2) * 24)
     path.write_bytes(elf)
     module = root / "fixture.nso"
-    pack_fixture(module, path)
+    pack_fixture(module, path, flags)
     return module, path
 
 
 class SwitchNSOTests(unittest.TestCase):
-    def test_cli_compile_native_and_render_input(self):
+    def test_cli_compile_raw_native_and_render_input(self):
+        self._verify_cli_render(flags=0)
+
+    def test_cli_compile_compressed_native_and_render_input(self):
+        self._verify_cli_render(flags=7)
+
+    def _verify_cli_render(self, flags):
         cc = shutil.which("cc") or shutil.which("clang")
         if not cc:
             self.skipTest("Native C compiler unavailable")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            nso, elf = graphics_fixture(root)
+            nso, elf = graphics_fixture(root, flags)
 
             def invoke(*args):
                 return json.loads(subprocess.check_output([sys.executable, "-m", "porttool", *map(str, args)],
@@ -118,6 +130,11 @@ class SwitchNSOTests(unittest.TestCase):
             metadata = probe(nso)
             self.assertEqual(metadata.format, "switch-nso")
             self.assertEqual(metadata.segments[2].memory_size, 0x1100)
+            if flags:
+                self.assertLess(metadata.segments[0].size, metadata.segments[0].memory_size)
+                analysis = analyze(nso)["analysis"]
+                self.assertEqual(analysis["bytes_sampled"], 0)
+                self.assertIn("were not disassembled", analysis["warning"])
             self.assertNotEqual(metadata.segments[1].address, metadata.segments[1].offset)
             self.assertEqual(invoke("inspect-switch", nso, "--symbols", elf)["status"], "recovered")
             out = root / "port"
@@ -146,7 +163,7 @@ class SwitchNSOTests(unittest.TestCase):
             _, elf = original_arm64_fixture(root)
             nso = root / "fixture.nso"
             valid = pack_fixture(nso, elf)
-            cases = ((4, 1, "version"), (12, 0x39, "Compressed"), (0x6c, 8, "reserved"),
+            cases = ((4, 1, "version"), (12, 0x78, "Unknown"), (0x6c, 8, "reserved"),
                      (0x20, 0x110, "overlapping"), (0x24, 0, "overlapping"),
                      (0x64, 32, "overlapping"), (0x3c, 0x40000000, "BSS"),
                      (0xc0, 0, "SHA-256"))
@@ -199,3 +216,33 @@ class SwitchNSOTests(unittest.TestCase):
                 with self.subTest(p_type=p_type), self.assertRaisesRegex(ValueError, reason):
                     recover(nso, elf, root / "out")
                 self.assertFalse((root / "out").exists())
+
+    def test_mixed_segments_match_elf_and_reject_bad_lz4(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, elf = original_arm64_fixture(root)
+            nso = root / "fixture.nso"
+            valid = pack_fixture(nso, elf, flags=5)
+            fmt = probe(nso)
+            self.assertEqual([s.confidence for s in fmt.segments], ["lz4-block", "container", "lz4-block"])
+            self.assertEqual(recover(nso, elf)["status"], "recovered")
+            off, = struct.unpack_from("<I", valid, 0x10)
+            stored, = struct.unpack_from("<I", valid, 0x60)
+            bad = bytearray(valid)
+            bad[off:off + stored] = bytes(stored)
+            nso.write_bytes(bad)
+            with self.assertRaisesRegex(FormatError, "text LZ4 block"):
+                probe(nso)
+            pack_fixture(nso, elf, flags=7, transform=lambda i, raw: raw[:-1] if i == 0 else raw)
+            with self.assertRaisesRegex(FormatError, "expanded length"):
+                probe(nso)
+            pack_fixture(nso, elf, flags=7, transform=lambda i, raw: b"Y" + raw[1:] if i == 0 else raw)
+            with self.assertRaisesRegex(FormatError, "SHA-256 mismatch"):
+                probe(nso)
+            # Advertised digest is optional in NSO; matching ELF remains mandatory.
+            data = bytearray(nso.read_bytes())
+            struct.pack_into("<I", data, 0xc, 0x37)
+            nso.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "do not match NSO0 text"):
+                recover(nso, elf, root / "output")
+            self.assertFalse((root / "output").exists())

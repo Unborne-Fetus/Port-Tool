@@ -8,6 +8,9 @@ The Windows package aggregates these independent tools and libraries:
 
 - [Capstone](https://github.com/capstone-engine/capstone), version 5.0.7,
   BSD-style license. Its packaged notices accompany the Python library.
+- [python-lz4](https://github.com/python-lz4/python-lz4), version 4.4.5,
+  BSD 3-Clause, with the bundled [LZ4](https://github.com/lz4/lz4) BSD 2-Clause
+  compression library. The Python package metadata includes the notices.
 - [DolRecomp](https://github.com/ExpansionPak/DolRecomp), commit
   `02e27aca1c408cfcb2a4079a3a5b5ab3ae39d340`, GPL-3.0-or-later.
   The original compiler is invoked as a separate process. Its CPU support files

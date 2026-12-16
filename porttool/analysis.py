@@ -14,13 +14,13 @@ SCHEMA="porttool.report/1"
 def capabilities():
     return {"version":__version__,"game_profiles_required":False,"cpu_interpreter":False,
         "retro_platforms":coverage(),
-        "analysis_formats":["GB/GBC header","Master System/Game Gear header","32X header","Sega CD/Saturn/Dreamcast data-track header","PlayStation disc and executable metadata","N64 ROM (z64/v64/n64)","GameCube disc","DOL","ELF32/64","PE32/64","ZIP inventory","7-Zip inventory with optional archive dependency","RVZ identification","GBA cartridge","SNES reset-vector analysis","Genesis/Mega Drive raw cartridges","Switch NRO0 and standalone uncompressed NSO0"],
+        "analysis_formats":["GB/GBC header","Master System/Game Gear header","32X header","Sega CD/Saturn/Dreamcast data-track header","PlayStation disc and executable metadata","N64 ROM (z64/v64/n64)","GameCube disc","DOL","ELF32/64","PE32/64","ZIP inventory","7-Zip inventory with optional archive dependency","RVZ identification","GBA cartridge","SNES reset-vector analysis","Genesis/Mega Drive raw cartridges","Switch NRO0 and standalone NSO0 (raw or LZ4)"],
         "architectures":["MIPS","PowerPC","x86","x86-64","ARM","AArch64","RISC-V","65C816 reset-vector inspection","Motorola 68000"],
         "local_imports":["ZIP chips to reviewed Z80 address maps (assemble-z80 and inspect-z80)",
                          "Reviewed mapper-0 ZIP chips to static native or web game-only builds"],
         "recovery_backends":[{"id":"dolrecomp","input":"DOL / GameCube disc","status":"available with bundled compiler"},
                              {"id":"n64recomp","input":"N64 ROM with reviewed symbol map / MIPS ELF with symbols","status":"available with bundled compiler"},
-                             {"id":"arm64-static-c","input":"Switch NRO0 or standalone uncompressed NSO0 with matching symbol-bearing ELF","status":"experimental libnx framebuffer subset; two unrelated homebrew gameplay proofs"}],
+                             {"id":"arm64-static-c","input":"Switch NRO0 or standalone NSO0 (raw or LZ4) with matching symbol-bearing ELF","status":"experimental libnx framebuffer subset; two unrelated homebrew gameplay proofs"}],
         "experimental":["Reviewed Genesis 68000 recovery (recover-genesis); audio CPU and host are separate",
                         "Z80 static C subset (emit-z80-startup and emit-z80-board); bring a reviewed host adapter",
                         "Switch NRO or standalone NSO + matching ELF: integer/scalar FP ARM64 static C, vector transfers, and a linear framebuffer libnx host subset"],
@@ -52,6 +52,11 @@ def disassemble(path, image, limit=256*1024):
     remaining=max(4096,min(int(limit),4*1024*1024))
     for segment in image.segments:
         if not segment.executable or not segment.size or remaining<=0: continue
+        if segment.confidence == "lz4-block":
+            # The NSO probe verifies sizes and any advertised hashes; the generic
+            # file-offset sampler cannot map compressed instructions.
+            result["warning"] = "Compressed NSO0 code requires matching ELF recovery; raw compressed bytes were not disassembled."
+            continue
         data=read_segment(path,segment,min(remaining,segment.size),image.metadata.get("byte_order"))
         result["bytes_sampled"]+=len(data);remaining-=len(data)
         for instruction in decoder.disasm(data,segment.address):

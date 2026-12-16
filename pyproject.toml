@@ -7,7 +7,7 @@ name = "port-tool"
 version = "0.1.0"
 description = "A local reverse-engineering workbench with a ChatGPT companion"
 requires-python = ">=3.11"
-dependencies = ["capstone==5.0.7"]
+dependencies = ["capstone==5.0.7", "lz4==4.4.5"]
 
 [project.optional-dependencies]
 archives = ["py7zr==1.1.0"]

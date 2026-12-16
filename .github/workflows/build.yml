@@ -82,7 +82,7 @@ jobs:
           PORTTOOL_TEST_ARTIFACTS: ${{ github.workspace }}\test-results
         run: python -m unittest discover -s tests -v
       - name: Freeze portable desktop tool
-        run: python -m PyInstaller --noconfirm --clean --onedir --name PortTool --add-data "web;web" --add-data "site/web/handoff.mjs;site/web" --add-data "site/web/exchange.mjs;site/web" --add-data "toolchains;toolchains" --add-data "porttool/mapper0_support;porttool/mapper0_support" --collect-all capstone --collect-data porttool desktop.py
+        run: python -m PyInstaller --noconfirm --clean --onedir --name PortTool --add-data "web;web" --add-data "site/web/handoff.mjs;site/web" --add-data "site/web/exchange.mjs;site/web" --add-data "toolchains;toolchains" --add-data "porttool/mapper0_support;porttool/mapper0_support" --collect-all capstone --collect-all lz4 --copy-metadata lz4 --collect-data porttool desktop.py
       - name: Test actual desktop app and exported handoff in Edge
         run: python tests/windows_desktop.py
       - name: Check the desktop handoff with the Site's file generator

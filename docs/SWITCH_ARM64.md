@@ -201,17 +201,20 @@ are provided for these container types. An NRO-like name inside a catalog
 does not establish executable content. For the tested homebrew path, import
 a separately supplied unencrypted NRO and its own matching unstripped ELF.
 
-### Standalone uncompressed NSO0 proof
+### Standalone NSO0 proof (raw or LZ4)
 
 `inspect-switch` and `recompile-switch` also accept an already available,
-unencrypted, uncompressed standalone NSO0 with its exact symbol-bearing
+unencrypted standalone NSO0 with its exact symbol-bearing
 AArch64 ELF. This is a separate local input, not an NSP/XCI extraction path.
-The parser keeps independent file offsets and memory addresses, verifies all
-advertised segment SHA-256 hashes, rejects overlaps and unrecognized metadata,
-and pairs the RX/R/RW bytes plus BSS size exactly against ELF PT_LOAD headers.
+The parser keeps independent stored and load ranges. Raw segments and standard
+[Switchbrew elf2nso](https://github.com/switchbrew/switch-tools/blob/master/src/elf2nso.c)
+LZ4 raw blocks can be mixed. The complete load map and zero-fill BSS fit a
+bounded budget, expanded lengths must match exactly, and all advertised
+segment SHA-256 hashes are verified over the expanded bytes. The RX/R/RW bytes
+and BSS size must also match ELF PT_LOAD headers exactly.
 The same ahead-of-time C emitter and restricted local host ABI are used. An
-authored test module renders a resting green pixel then a red pixel on input
-through the built headless binary; it does not test or support retail gameplay.
+authored test module, packaged both raw and LZ4-compressed, renders a resting
+green pixel then a red pixel on input through the built headless binary; it does not test or support retail gameplay.
 
 ```sh
 python -m porttool inspect-switch /local/fixture.nso --symbols /local/fixture.elf
@@ -219,8 +222,7 @@ python -m porttool recompile-switch /local/fixture.nso --symbols /local/fixture.
 python -m porttool build-switch /local/recovered --target headless
 ```
 
-This initial path does not open encrypted packages, load compressed NSOs,
+This path does not open encrypted packages, accept other compression formats,
 resolve dynamically linked modules, provide TLS, or implement Horizon services
-or a retail graphics path. Standard compressed output from
-[Switchbrew elf2nso](https://github.com/switchbrew/switch-tools/blob/master/src/elf2nso.c)
-is outside the subset.
+or a retail graphics path. It remains subject to the matching ELF, static
+instruction, and host ABI requirements above.

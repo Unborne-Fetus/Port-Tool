@@ -298,11 +298,11 @@ def probe(path):
             except ValueError as error:
                 raise FormatError(str(error)) from error
             return Image("switch-nso", "aarch64", "switch", "little",
-                segments=[Segment(s["name"], s["address"], s["offset"], s["size"],
+                segments=[Segment(s["name"], s["address"], s["offset"], s["stored_size"],
                                   s["size"] + (n["bss"] if s["name"] == "data" else 0),
-                                  s["name"] == "text") for s in n["segments"]],
+                                  s["name"] == "text", "lz4-block" if s["compressed"] else "container") for s in n["segments"]],
                 metadata={"bss_size": n["bss"], "flags": n["flags"]},
-                warnings=["Uncompressed standalone NSO0 only; requires the exact matching ELF with symbols."])
+                warnings=["Standalone NSO0 only; requires the exact matching ELF with symbols."])
         try:
             if prefix == b"PFS0":
                 container = probe_switch_container(r.read, r.size, prefix)
