@@ -346,6 +346,11 @@ def _body(pc, data):
                           f"s->{index}=(read8(bus,0x{upper:04x})<<8)|lo;}}",20)
         if sub in (0x23,0x2B):
             return commit(f"{'++' if sub==0x23 else '--'}s->{index};",10)
+        if sub in (0x09,0x19,0x29,0x39):
+            source={0x09:"(s->b<<8)|s->c",0x19:"(s->d<<8)|s->e",0x29:f"s->{index}",0x39:"s->sp"}[sub]
+            return commit(f"{{unsigned n={source}; unsigned old=s->{index}; unsigned sum=old+n; "
+                          f"s->{index}=(uint16_t)sum; s->f=(s->f&0xc4)|((sum>>8)&0x28)|"
+                          "(((old^n^sum)&0x1000)?0x10:0)|(sum>65535);}",15)
         if sub==0xE1:
             return commit(f"s->{index}=porttool_z80_pop(s,bus,read8);",14)
         if sub==0xE5:
@@ -359,6 +364,17 @@ def _body(pc, data):
             addr=f"(uint16_t)(s->{index}+({disp}))"
             if sub==0x36:
                 return commit(f"write8(bus,{addr},0x{data[3]:02x});",19)
+            if sub==0xCB and data[3]&7==6:
+                x,bit=data[3]>>6,(data[3]>>3)&7
+                if x==1:
+                    return commit(f"{{uint16_t address={addr}; porttool_z80_cb_test(s,read8(bus,address),{bit});"
+                                  " s->f=(s->f&0xd7)|((address>>8)&0x28);}",20)
+                if x==0 and bit==6:
+                    return None
+                expr=(f"porttool_z80_cb_rotate(s,byte,{bit})" if x==0 else
+                      f"byte {'|' if x==3 else '& ~'} 0x{1<<bit:02x}")
+                return commit(f"{{uint16_t address={addr}; uint8_t byte=read8(bus,address);"
+                              f" write8(bus,address,{expr});}}",23)
             if 0x46<=sub<=0x7E and sub&7==6 and sub!=0x76:
                 reg=registers[(sub>>3)&7]
                 return commit(f"s->{reg}=read8(bus,{addr});",19)
