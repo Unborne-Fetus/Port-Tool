@@ -75,3 +75,36 @@ int main(void) {
             cc = shutil.which("cc") or shutil.which("clang")
             subprocess.run([cc,"-std=c11","-Wall","-Wextra","-Werror",str(harness),"-o",str(out)],check=True)
             subprocess.run([str(out)],check=True,cwd=root)
+
+    def test_compiled_calls_return_to_precompiled_pc_and_preserve_alt_registers(self):
+        # Primary B=12, shadow B=34; nested function temporarily pushes and
+        # rewrites BC, then the caller switches back and halts.
+        data = bytes.fromhex("310090 0612 d9 0634 cd1000 d9 76 00 00 00 c5 0656 c1 c9")
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp); archive=root/"test.zip"; layout=root/"map.json"
+            with ZipFile(archive, "w") as z:
+                z.writestr("prog",data)
+            layout.write_text(json.dumps({"schema":"porttool.arcade-z80-layout/1","chips":[
+                {"cpu":"main","member":"prog","size":len(data),"address":0,"sha256":hashlib.sha256(data).hexdigest()}
+            ]}))
+            maps=root/"maps"
+            assemble_z80(archive,layout,maps)
+            emit_z80(maps,"main",[0],root/"startup.c")
+            harness=root/"harness.c"
+            harness.write_text('''
+#include "startup.c"
+#include <assert.h>
+static uint8_t ram[65536];
+static uint8_t r(void *ctx, uint16_t addr) {(void)ctx; return ram[addr];}
+static void w(void *ctx,uint16_t addr,uint8_t value) {(void)ctx; ram[addr]=value;}
+int main(void){
+    PortToolZ80 s={0};
+    assert(porttool_z80_run(&s,32,0,r,w)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
+    assert(s.pc==13 && s.sp==0x9000 && s.b==0x12 && s.b_alt==0x34 && s.cycles==91);
+    assert(ram[0x8ffe]==11 && ram[0x8ffd]==0x34);
+}
+''')
+            out=root/("probe.exe" if sys.platform=="win32" else "probe")
+            subprocess.run([shutil.which("cc") or shutil.which("clang"),"-std=c11","-Wall","-Wextra","-Werror",
+                            str(harness),"-o",str(out)],check=True)
+            subprocess.run([str(out)],check=True,cwd=root)

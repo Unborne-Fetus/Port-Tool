@@ -11,6 +11,7 @@ _ABI = """/* Offline Z80 startup subset. No opcode dispatch or CPU interpreter. 
 typedef struct {
     uint16_t pc, sp;
     uint8_t a, f, b, c, d, e, h, l, interrupt_mode, iff;
+    uint8_t a_alt, f_alt, b_alt, c_alt, d_alt, e_alt, h_alt, l_alt;
     uint64_t cycles;
 } PortToolZ80;
 typedef uint8_t (*PortToolZ80Read)(void *, uint16_t);
@@ -46,15 +47,32 @@ static inline void porttool_z80_subtract(PortToolZ80 *s, uint8_t n, unsigned wit
            2 | (a < n + carry ? 1 : 0);
     if (!only_compare) s->a = v;
 }
+static inline void porttool_z80_swap(uint8_t *a, uint8_t *b) {
+    uint8_t v=*a; *a=*b; *b=v;
+}
+static inline void porttool_z80_push(PortToolZ80 *s, void *bus,
+                                   PortToolZ80Write write8, uint16_t value) {
+    write8(bus, --s->sp, (uint8_t)(value >> 8));
+    write8(bus, --s->sp, (uint8_t)value);
+}
+static inline uint16_t porttool_z80_pop(PortToolZ80 *s, void *bus, PortToolZ80Read read8) {
+    uint8_t lo=read8(bus,s->sp++);
+    return (read8(bus,s->sp++) << 8) | lo;
+}
 int porttool_z80_run(PortToolZ80 *s, unsigned budget, void *bus,
                      PortToolZ80Read read8, PortToolZ80Write write8) {
     (void)read8; (void)write8; (void)bus; (void)porttool_z80_szp;
     (void)porttool_z80_incdec; (void)porttool_z80_add; (void)porttool_z80_subtract;
+    (void)porttool_z80_swap; (void)porttool_z80_push; (void)porttool_z80_pop;
     for (;;) {
         if (budget == 0) return PORTTOOL_Z80_BUDGET;
         --budget;
         switch (s->pc) {
 """
+
+
+_CONDITIONS = ("!(s->f&0x40)", "s->f&0x40", "!(s->f&1)", "s->f&1",
+               "!(s->f&4)", "s->f&4", "!(s->f&0x80)", "s->f&0x80")
 
 
 def _body(pc, data):
@@ -130,8 +148,40 @@ def _body(pc, data):
                  0xA7:"s->f = porttool_z80_szp(s->a) | 0x10;",
                  0xB7:"s->f = porttool_z80_szp(s->a);"}[op]
         return commit(logic, 4)
-    if op == 0xC3:
-        return commit("", 10, target())
+    if op in (0x08, 0xD9):
+        regs = "af" if op == 0x08 else "bcdehl"
+        return commit(" ".join(f"porttool_z80_swap(&s->{r},&s->{r}_alt);" for r in regs), 4)
+    if op == 0xEB:
+        return commit("porttool_z80_swap(&s->d,&s->h); porttool_z80_swap(&s->e,&s->l);", 4)
+    if op in (0xC1, 0xD1, 0xE1, 0xF1, 0xC5, 0xD5, 0xE5, 0xF5):
+        hi,lo = ("bc","de","hl","af")[(op >> 4) & 3]
+        if op & 4:
+            return commit(f"porttool_z80_push(s,bus,write8,(s->{hi} << 8) | s->{lo});", 11)
+        return commit("{uint16_t item=porttool_z80_pop(s,bus,read8); "
+                      f"s->{hi}=(uint8_t)(item>>8); s->{lo}=(uint8_t)item;}}", 10)
+    if op == 0xC3 or op >= 0xC0 and op & 7 == 2:
+        if op == 0xC3:
+            return commit("", 10, target())
+        cond = _CONDITIONS[(op >> 3) & 7]
+        return f"s->cycles += 10; s->pc = ({cond}) ? 0x{target():04x} : 0x{fall:04x}; break;"
+    if op == 0xE9:
+        return "s->cycles += 4; s->pc = (s->h<<8) | s->l; break;"
+    if op == 0xCD or op >= 0xC0 and op & 7 == 4:
+        push=f"porttool_z80_push(s,bus,write8,0x{fall:04x});"
+        if op == 0xCD:
+            return commit(push, 17, target())
+        cond = _CONDITIONS[(op >> 3) & 7]
+        return (f"if ({cond}) {{{push} s->cycles += 17; s->pc = 0x{target():04x};}} "
+                f"else {{s->cycles += 10; s->pc = 0x{fall:04x};}} break;")
+    if op == 0xC9 or op >= 0xC0 and op & 7 == 0:
+        pop="s->pc = porttool_z80_pop(s,bus,read8);"
+        if op == 0xC9:
+            return pop + " s->cycles += 10; break;"
+        cond=_CONDITIONS[(op >> 3) & 7]
+        return (f"if ({cond}) {{{pop} s->cycles += 11;}} "
+                f"else {{s->cycles += 5; s->pc = 0x{fall:04x};}} break;")
+    if op >= 0xC0 and op & 7 == 7:
+        return commit(f"porttool_z80_push(s,bus,write8,0x{fall:04x});", 11, op & 0x38)
     if op in (0x18, 0x10, 0x20, 0x28, 0x30, 0x38):
         relative = (fall + int.from_bytes(data[1:2], "little", signed=True)) & 0xFFFF
         if op == 0x18:
