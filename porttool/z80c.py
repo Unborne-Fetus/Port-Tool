@@ -9,7 +9,7 @@ from .z80 import inspect_z80
 _ABI = """/* Offline Z80 startup subset. No opcode dispatch or CPU interpreter. */
 #include <stdint.h>
 typedef struct {
-    uint16_t pc, sp, ix, iy;
+    uint16_t pc, sp, ix, iy, wz;
     uint8_t a, f, b, c, d, e, h, l, interrupt_mode, iff;
     uint8_t a_alt, f_alt, b_alt, c_alt, d_alt, e_alt, h_alt, l_alt;
     uint8_t ei_delay, halted, q_mask;
@@ -77,6 +77,7 @@ static inline void porttool_z80_rotate_a(PortToolZ80 *s, unsigned type) {
 static inline void porttool_z80_hl_alu(PortToolZ80 *s, uint16_t n, unsigned mode) {
     unsigned old=(s->h << 8) | s->l, carry=mode != 0 && (s->f & 1);
     unsigned total=mode==2 ? old - n - carry : old + n + carry;
+    s->wz=(uint16_t)(old+1);
     uint16_t v=(uint16_t)total;
     unsigned flags=((v >> 8) & 0x28) | (((old ^ n ^ v) & 0x1000) ? 0x10 : 0);
     if (mode==0) flags |= s->f & 0xc4;
@@ -136,7 +137,25 @@ int porttool_z80_interrupt(PortToolZ80 *s, unsigned nmi, void *bus, PortToolZ80W
         s->pc=0x0038;
         s->cycles+=13;
     }
+    s->wz=s->pc;
     return 1;
+}
+static inline void porttool_z80_daa(PortToolZ80 *s) {
+    uint8_t old=s->a;
+    unsigned fix=0, carry=(s->f&1) || old>0x99;
+    if ((s->f&0x10) || (old&15)>9) fix|=6;
+    if (carry) fix|=0x60;
+    s->a=(uint8_t)((s->f&2) ? old-fix : old+fix);
+    s->f=(s->f&2)|porttool_z80_szp(s->a)|((old^s->a)&0x10)|carry;
+}
+static inline void porttool_z80_nibbles(PortToolZ80 *s, void *bus, PortToolZ80Read read8,
+                                      PortToolZ80Write write8, unsigned left) {
+    uint16_t address=(s->h<<8)|s->l;
+    uint8_t byte=read8(bus,address), new_byte, new_a;
+    if(left){new_byte=(uint8_t)((byte<<4)|(s->a&15));new_a=(s->a&0xf0)|(byte>>4);}
+    else {new_byte=(uint8_t)((s->a<<4)|(byte>>4));new_a=(s->a&0xf0)|(byte&15);}
+    write8(bus,address,new_byte);
+    s->a=new_a;s->f=porttool_z80_szp(s->a)|(s->f&1);s->wz=address+1;
 }
 int porttool_z80_run(PortToolZ80 *s, unsigned budget, void *bus,
                      PortToolZ80Read read8, PortToolZ80Write write8) {
@@ -145,6 +164,7 @@ int porttool_z80_run(PortToolZ80 *s, unsigned budget, void *bus,
     (void)porttool_z80_swap; (void)porttool_z80_push; (void)porttool_z80_pop;
     (void)porttool_z80_logic; (void)porttool_z80_rotate_a; (void)porttool_z80_hl_alu;
     (void)porttool_z80_copy_byte; (void)porttool_z80_cb_rotate; (void)porttool_z80_cb_test;
+    (void)porttool_z80_daa; (void)porttool_z80_nibbles;
     for (;;) {
         if (s->halted) return PORTTOOL_Z80_HALT_NEEDS_INTERRUPT;
         if (budget == 0) return PORTTOOL_Z80_BUDGET;
@@ -187,10 +207,12 @@ def _body(pc, data):
         return commit(f"if (++s->{lo} == 0) ++s->{hi};", 6)
     if op in (0x0A, 0x1A, 0x7E):
         hi, lo = {0x0A:"bc", 0x1A:"de", 0x7E:"hl"}[op]
-        return commit(f"s->a = read8(bus, (s->{hi} << 8) | s->{lo});", 7)
+        extra=f" s->wz = ((s->{hi} << 8) | s->{lo}) + 1;" if op!=0x7e else ""
+        return commit(f"s->a = read8(bus, (s->{hi} << 8) | s->{lo});"+extra, 7)
     if op in (0x02, 0x12, 0x77):
         hi, lo = {0x02:"bc", 0x12:"de", 0x77:"hl"}[op]
-        return commit(f"write8(bus, (s->{hi} << 8) | s->{lo}, s->a);", 7)
+        extra=f" s->wz = (s->a << 8) | (uint8_t)(s->{lo}+1);" if op!=0x77 else ""
+        return commit(f"write8(bus, (s->{hi} << 8) | s->{lo}, s->a);"+extra, 7)
     if op in (0x22,0x2A) or op==0xED and data[1]&0xc7==0x43:
         if op==0xED:
             address=data[2] | (data[3]<<8)
@@ -211,11 +233,11 @@ def _body(pc, data):
         else:
             lo,hi=("s->sp", "s->sp>>8") if pair=="sp" else (f"s->{pair[1]}", f"s->{pair[0]}")
             expr=f"write8(bus,0x{address:04x},(uint8_t)({lo})); write8(bus,0x{upper:04x},(uint8_t)({hi}));"
-        return commit(expr,cycles)
+        return commit(expr+f" s->wz=0x{upper:04x};",cycles)
     if op == 0x32:
-        return commit(f"write8(bus, 0x{target():04x}, s->a);", 13)
+        return commit(f"write8(bus, 0x{target():04x}, s->a); s->wz=(s->a<<8)|0x{(target()+1)&0xff:02x};", 13)
     if op == 0x3A:
-        return commit(f"s->a = read8(bus, 0x{target():04x});", 13)
+        return commit(f"s->a = read8(bus, 0x{target():04x}); s->wz=0x{(target()+1)&0xffff:04x};", 13)
     registers = "bcdehl-a"
     if op < 0x40 and op & 7 == 6:
         reg = registers[op >> 3]
@@ -250,11 +272,13 @@ def _body(pc, data):
         return commit(f"porttool_z80_subtract(s, {arg}, {int(mode == 3)}, {int(mode == 7)});", cycles)
     if op == 0xCB:
         x,y,z=data[1]>>6,(data[1]>>3)&7,data[1]&7
-        if x==0 and y==6 or x==1 and z==6:
-            return None  # undocumented SLL, or operand-address flags without WZ
+        if x==0 and y==6:
+            return None  # undocumented SLL
         reg=registers[z]
         mode=f"s->{reg}" if z!=6 else "read8(bus, (s->h<<8) | s->l)"
         if x==1:
+            if z==6:
+                return commit(f"porttool_z80_cb_test(s,{mode},{y}); s->f=(s->f&0xd7)|((s->wz>>8)&0x28);",12)
             return commit(f"porttool_z80_cb_test(s,{mode},{y});",8)
         if x==0:
             result=f"porttool_z80_cb_rotate(s,{mode},{y})"
@@ -268,7 +292,7 @@ def _body(pc, data):
     if op == 0xFB:
         return commit("s->iff = 3; s->ei_delay=2;", 4)
     if op == 0xED and data[1] in (0x45,0x4D):
-        return ("s->pc=porttool_z80_pop(s,bus,read8); s->iff=(s->iff&2)|((s->iff>>1)&1);"
+        return ("s->pc=s->wz=porttool_z80_pop(s,bus,read8); s->iff=(s->iff&2)|((s->iff>>1)&1);"
                 " s->cycles+=14; break;")
     if 0xA0 <= op <= 0xB7 or op in (0xE6,0xEE,0xF6):
         if op >= 0xC0:
@@ -281,6 +305,10 @@ def _body(pc, data):
         return commit(f"porttool_z80_logic(s,{arg},{mode});",cycles)
     if op in (0x07,0x0F,0x17,0x1F):
         return commit(f"porttool_z80_rotate_a(s,{op >> 3});",4)
+    if op == 0x27:
+        return commit("porttool_z80_daa(s);",4)
+    if op == 0xED and data[1] in (0x67,0x6F):
+        return commit(f"porttool_z80_nibbles(s,bus,read8,write8,{int(data[1]==0x6F)});",18)
     if op == 0x2F:
         return commit("s->a ^= 0xff; s->f = (s->f & 0xc5) | (s->a & 0x28) | 0x12;",4)
     if op in (0x37,0x3F):
@@ -294,6 +322,14 @@ def _body(pc, data):
     if op in (0x08, 0xD9):
         regs = "af" if op == 0x08 else "bcdehl"
         return commit(" ".join(f"porttool_z80_swap(&s->{r},&s->{r}_alt);" for r in regs), 4)
+    if op == 0xE3 or op in (0xDD,0xFD) and data[1]==0xE3:
+        index={0xDD:"ix",0xFD:"iy"}.get(op)
+        old=f"s->{index}" if index else "(s->h<<8)|s->l"
+        assign=f"s->{index}=s->wz;" if index else "s->l=lo; s->h=hi;"
+        return commit(f"{{uint16_t next=(uint16_t)(s->sp+1), old={old}; "
+                      "uint8_t lo=read8(bus,s->sp), hi=read8(bus,next); "
+                      "write8(bus,next,(uint8_t)(old>>8)); write8(bus,s->sp,(uint8_t)old); "
+                      f"s->wz=(hi<<8)|lo; {assign}}}",23 if index else 19)
     if op == 0xEB:
         return commit("porttool_z80_swap(&s->d,&s->h); porttool_z80_swap(&s->e,&s->l);", 4)
     if op in (0xC1, 0xD1, 0xE1, 0xF1, 0xC5, 0xD5, 0xE5, 0xF5):
@@ -304,35 +340,35 @@ def _body(pc, data):
                       f"s->{hi}=(uint8_t)(item>>8); s->{lo}=(uint8_t)item;}}", 10)
     if op == 0xC3 or op >= 0xC0 and op & 7 == 2:
         if op == 0xC3:
-            return commit("", 10, target())
+            return commit(f"s->wz = 0x{target():04x};", 10, target())
         cond = _CONDITIONS[(op >> 3) & 7]
-        return f"s->cycles += 10; s->pc = ({cond}) ? 0x{target():04x} : 0x{fall:04x}; break;"
+        return f"s->cycles += 10; s->wz=0x{target():04x}; s->pc = ({cond}) ? s->wz : 0x{fall:04x}; break;"
     if op == 0xE9:
         return "s->cycles += 4; s->pc = (s->h<<8) | s->l; break;"
     if op == 0xCD or op >= 0xC0 and op & 7 == 4:
-        push=f"porttool_z80_push(s,bus,write8,0x{fall:04x});"
+        push=f"porttool_z80_push(s,bus,write8,0x{fall:04x}); s->wz=0x{target():04x};"
         if op == 0xCD:
             return commit(push, 17, target())
         cond = _CONDITIONS[(op >> 3) & 7]
         return (f"if ({cond}) {{{push} s->cycles += 17; s->pc = 0x{target():04x};}} "
-                f"else {{s->cycles += 10; s->pc = 0x{fall:04x};}} break;")
+                f"else {{s->wz=0x{target():04x}; s->cycles += 10; s->pc = 0x{fall:04x};}} break;")
     if op == 0xC9 or op >= 0xC0 and op & 7 == 0:
-        pop="s->pc = porttool_z80_pop(s,bus,read8);"
+        pop="s->pc = porttool_z80_pop(s,bus,read8); s->wz=s->pc;"
         if op == 0xC9:
             return pop + " s->cycles += 10; break;"
         cond=_CONDITIONS[(op >> 3) & 7]
         return (f"if ({cond}) {{{pop} s->cycles += 11;}} "
                 f"else {{s->cycles += 5; s->pc = 0x{fall:04x};}} break;")
     if op >= 0xC0 and op & 7 == 7:
-        return commit(f"porttool_z80_push(s,bus,write8,0x{fall:04x});", 11, op & 0x38)
+        return commit(f"porttool_z80_push(s,bus,write8,0x{fall:04x}); s->wz=0x{op&0x38:04x};", 11, op & 0x38)
     if op in (0x18, 0x10, 0x20, 0x28, 0x30, 0x38):
         relative = (fall + int.from_bytes(data[1:2], "little", signed=True)) & 0xFFFF
         if op == 0x18:
-            return commit("", 12, relative)
+            return commit(f"s->wz=0x{relative:04x};", 12, relative)
         cond = {0x10:"--s->b != 0", 0x20:"!(s->f & 0x40)", 0x28:"s->f & 0x40",
                 0x30:"!(s->f & 1)", 0x38:"s->f & 1"}[op]
         extra = 1 if op == 0x10 else 0
-        return (f"if ({cond}) {{s->pc = 0x{relative:04x}; s->cycles += {12 + extra};}} "
+        return (f"if ({cond}) {{s->pc = s->wz = 0x{relative:04x}; s->cycles += {12 + extra};}} "
                 f"else {{s->pc = 0x{fall:04x}; s->cycles += {7 + extra};}} break;")
     if op in (0xDD,0xFD):
         index="ix" if op==0xDD else "iy"
@@ -344,15 +380,15 @@ def _body(pc, data):
                 return commit(f"s->{index}=0x{address:04x};",14)
             if sub==0x22:
                 return commit(f"write8(bus,0x{address:04x},(uint8_t)s->{index}); "
-                              f"write8(bus,0x{upper:04x},(uint8_t)(s->{index}>>8));",20)
+                              f"write8(bus,0x{upper:04x},(uint8_t)(s->{index}>>8)); s->wz=0x{upper:04x};",20)
             return commit(f"{{uint8_t lo=read8(bus,0x{address:04x}); "
-                          f"s->{index}=(read8(bus,0x{upper:04x})<<8)|lo;}}",20)
+                          f"s->{index}=(read8(bus,0x{upper:04x})<<8)|lo; s->wz=0x{upper:04x};}}",20)
         if sub in (0x23,0x2B):
             return commit(f"{'++' if sub==0x23 else '--'}s->{index};",10)
         if sub in (0x09,0x19,0x29,0x39):
             source={0x09:"(s->b<<8)|s->c",0x19:"(s->d<<8)|s->e",0x29:f"s->{index}",0x39:"s->sp"}[sub]
             return commit(f"{{unsigned n={source}; unsigned old=s->{index}; unsigned sum=old+n; "
-                          f"s->{index}=(uint16_t)sum; s->f=(s->f&0xc4)|((sum>>8)&0x28)|"
+                          f"s->{index}=(uint16_t)sum; s->wz=(uint16_t)(old+1); s->f=(s->f&0xc4)|((sum>>8)&0x28)|"
                           "(((old^n^sum)&0x1000)?0x10:0)|(sum>65535);}",15)
         if sub==0xE1:
             return commit(f"s->{index}=porttool_z80_pop(s,bus,read8);",14)
@@ -368,6 +404,14 @@ def _body(pc, data):
             expr=f"porttool_z80_incdec(s,{half},{sub&1})" if (sub&7)!=6 else str(data[2])
             keep,shift=(0xff00,0) if lower else (0x00ff,8)
             return commit(f"s->{index}=(s->{index}&0x{keep:04x})|(({expr})<<{shift});",11 if (sub&7)==6 else 8)
+        if 0x80<=sub<=0xbf and sub&7 in (4,5):
+            operation=(sub>>3)&7
+            arg=f"(uint8_t)(s->{index}>>{8 if sub&7 == 4 else 0})"
+            if operation<=1:
+                return commit(f"porttool_z80_add(s,{arg},{operation});",8)
+            if operation in (2,3,7):
+                return commit(f"porttool_z80_subtract(s,{arg},{int(operation==3)},{int(operation==7)});",8)
+            return commit(f"porttool_z80_logic(s,{arg},{operation-4});",8)
         if 0x40<=sub<=0x7f:
             y,z=(sub>>3)&7,sub&7
             if 6 not in (y,z) and (y in (4,5) or z in (4,5)):
@@ -379,24 +423,36 @@ def _body(pc, data):
         if len(data)>=3:
             disp=int.from_bytes(data[2:3],"little",signed=True)
             addr=f"(uint16_t)(s->{index}+({disp}))"
+            if sub in (0x34,0x35):
+                return commit(f"s->wz={addr}; write8(bus,s->wz,porttool_z80_incdec(s,read8(bus,s->wz),{sub&1}));",23)
+            if 0x80<=sub<=0xbf and sub&7==6:
+                operation=(sub>>3)&7
+                arg="read8(bus,s->wz)"
+                if operation<=1:
+                    arithmetic=f"porttool_z80_add(s,{arg},{operation});"
+                elif operation in (2,3,7):
+                    arithmetic=f"porttool_z80_subtract(s,{arg},{int(operation==3)},{int(operation==7)});"
+                else:
+                    arithmetic=f"porttool_z80_logic(s,{arg},{operation-4});"
+                return commit(f"s->wz={addr}; {arithmetic}",19)
             if sub==0x36:
-                return commit(f"write8(bus,{addr},0x{data[3]:02x});",19)
+                return commit(f"s->wz={addr}; write8(bus,s->wz,0x{data[3]:02x});",19)
             if sub==0xCB and data[3]&7==6:
                 x,bit=data[3]>>6,(data[3]>>3)&7
                 if x==1:
-                    return commit(f"{{uint16_t address={addr}; porttool_z80_cb_test(s,read8(bus,address),{bit});"
+                    return commit(f"{{uint16_t address={addr}; s->wz=address; porttool_z80_cb_test(s,read8(bus,address),{bit});"
                                   " s->f=(s->f&0xd7)|((address>>8)&0x28);}",20)
                 if x==0 and bit==6:
                     return None
                 expr=(f"porttool_z80_cb_rotate(s,byte,{bit})" if x==0 else
                       f"byte {'|' if x==3 else '& ~'} 0x{1<<bit:02x}")
-                return commit(f"{{uint16_t address={addr}; uint8_t byte=read8(bus,address);"
+                return commit(f"{{uint16_t address={addr}; s->wz=address; uint8_t byte=read8(bus,address);"
                               f" write8(bus,address,{expr});}}",23)
             if 0x46<=sub<=0x7E and sub&7==6 and sub!=0x76:
                 reg=registers[(sub>>3)&7]
-                return commit(f"s->{reg}=read8(bus,{addr});",19)
+                return commit(f"s->wz={addr}; s->{reg}=read8(bus,s->wz);",19)
             if 0x70<=sub<=0x77 and sub!=0x76:
-                return commit(f"write8(bus,{addr},s->{registers[sub&7]});",19)
+                return commit(f"s->wz={addr}; write8(bus,s->wz,s->{registers[sub&7]});",19)
     if op == 0xED and data[1] in (0xA0,0xA8,0xB0,0xB8):
         sub=data[1]
         perform=f"porttool_z80_copy_byte(s,bus,read8,write8,{int(bool(sub&8))})"
@@ -405,6 +461,8 @@ def _body(pc, data):
                     f" s->cycles += 21; s->pc = 0x{pc:04x};}} "
                     f"else {{s->cycles += 16; s->pc = 0x{fall:04x};}} break;")
         return commit(f"(void){perform};",16)
+    if op==0xED and data[1]==0x44:
+        return commit("{uint8_t value=s->a; s->a=0; porttool_z80_subtract(s,value,0,0);}",8)
     if op == 0xED and data[1] in (0x46, 0x56, 0x5E):
         return commit(f"s->interrupt_mode = { {0x46:0, 0x56:1, 0x5E:2}[data[1]] };", 8)
     return None
@@ -414,15 +472,16 @@ def _q_mask(instruction):
     # Q's X/Y mask after flagless operations is retained; arithmetic, rotate,
     # BIT and block moves mark F as recalculated. Only emitted forms matter.
     op=instruction[0]
-    if (op in (0x07,0x0F,0x17,0x1F,0x2F,0x37,0x3F,0x09,0x19,0x29,0x39,
+    if (op in (0x07,0x0F,0x17,0x1F,0x27,0x2F,0x37,0x3F,0x09,0x19,0x29,0x39,
                0xC6,0xCE,0xD6,0xDE,0xE6,0xEE,0xF6,0xFE)
             or op<0x40 and op&7 in (4,5) or 0x80<=op<=0xBF):
         return 0
     if op==0xCB and instruction[1]<0x80:
         return 0
-    if op==0xED and (instruction[1]&0xc7==0x42 or instruction[1] in (0xA0,0xA8,0xB0,0xB8)):
+    if op==0xED and (instruction[1]&0xc7==0x42 or instruction[1] in (0x44,0x67,0x6F,0xA0,0xA8,0xB0,0xB8)):
         return 0
-    if op in (0xDD,0xFD) and (instruction[1] in (0x09,0x19,0x29,0x39,0x24,0x25,0x2c,0x2d)
+    if op in (0xDD,0xFD) and (instruction[1] in (0x09,0x19,0x29,0x39,0x24,0x25,0x2c,0x2d,0x34,0x35)
+                             or 0x80<=instruction[1]<=0xbf and instruction[1]&7 in (4,5,6)
                              or instruction[1]==0xCB and instruction[3]<0x80):
         return 0
     return 0x28

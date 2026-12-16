@@ -83,6 +83,12 @@ int main(void) {
     s.f=1; assert(porttool_z80_cb_rotate(&s,0x80,2)==1 && s.f==1);
     s.f=0; assert(porttool_z80_cb_rotate(&s,0x81,5)==0xc0 && s.f==0x85);
     s.f=1; porttool_z80_cb_test(&s,0x88,7); assert(s.f==0x99);
+    s.a=0x09; s.f=0; porttool_z80_add(&s,1,0); porttool_z80_daa(&s); assert(s.a==0x10 && s.f==0x10);
+    s.a=0x95; s.f=0; porttool_z80_add(&s,0x15,0); porttool_z80_daa(&s); assert(s.a==0x10 && s.f==0x11);
+    s.a=0; s.f=0; porttool_z80_subtract(&s,1,0,0); porttool_z80_daa(&s); assert(s.a==0x99 && s.f==0x8f);
+    s.h=0x90;s.l=0;s.a=0x12;s.f=1;ram[0x9000]=0x34;
+    porttool_z80_nibbles(&s,0,r,w,0); assert(s.a==0x14 && ram[0x9000]==0x23 && s.wz==0x9001 && s.f==5);
+    porttool_z80_nibbles(&s,0,r,w,1); assert(s.a==0x12 && ram[0x9000]==0x34 && s.f==5);
 }
 ''')
             out = root / ("run.exe" if sys.platform == "win32" else "run")
@@ -95,7 +101,9 @@ int main(void) {
         # rewrites BC, then the caller switches back and halts.
         data = bytes.fromhex("310090 0612 d9 0634 cd1000 d9 76 00 00 00 c5 0656 c1 c9 edb0 edb8 ed73ffff ed7bffff 22ffff 2affff dd210190 dd36ffa5 dd7eff dde5 dd210000 dde1 ddcbff46 110100 dd19 ddcbfe86 76 00373f76")
         halves_entry=len(data)
-        data+=bytes.fromhex("dd2612 dd2efe dd2c dd6f dd7c 76")
+        data+=bytes.fromhex("dd2612 dd2efe dd2c dd6f dd7c dd85 76")
+        bit_entry=len(data)
+        data+=bytes.fromhex("cb7e 76 dd35ff ddbeff fd347f fd867f e3 dde3 76")
         with TemporaryDirectory() as tmp:
             root=Path(tmp); archive=root/"test.zip"; layout=root/"map.json"
             with ZipFile(archive, "w") as z:
@@ -105,7 +113,7 @@ int main(void) {
             ]}))
             maps=root/"maps"
             assemble_z80(archive,layout,maps)
-            emit_z80(maps,"main",[0,21,39,halves_entry-4,halves_entry],root/"startup.c",index_halves=True)
+            emit_z80(maps,"main",[0,21,39,halves_entry-4,halves_entry,bit_entry,bit_entry+3],root/"startup.c",index_halves=True)
             harness=root/"harness.c"
             harness.write_text('''
 #include "startup.c"
@@ -151,7 +159,25 @@ int main(void){
     assert(s.f==0x50 && s.cycles==16);
     s=(PortToolZ80){.pc=s.pc,.a=0x35};
     assert(porttool_z80_run(&s,16,0,r,w)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
-    assert(s.ix==0x1235 && s.a==0x12 && s.cycles==50);
+    assert(s.ix==0x1235 && s.a==0x47 && s.cycles==58);
+    s=(PortToolZ80){.pc=s.pc,.h=0x80,.wz=0x2800,.f=1};ram[0x8000]=0x80;
+    assert(porttool_z80_run(&s,3,0,r,w)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
+    assert(s.f==0xb9 && s.cycles==16);
+    s=(PortToolZ80){.pc=s.pc,.ix=0x8001,.iy=0xff82,.a=0x10,.f=1};
+    ram[0x8000]=0x10; ram[1]=0x7f;
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(s.wz==0x8000 && ram[0x8000]==0x0f && s.cycles==23 && s.f==0x1b);
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(s.a==0x10 && s.f==0x1a && s.cycles==42);
+    assert(porttool_z80_run(&s,2,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(s.wz==1 && ram[1]==0x80 && s.a==0x90 && s.cycles==84);
+    s.sp=0xffff; s.h=0xa1; s.l=0xb2; ram[0xffff]=0xc3; ram[0]=0xd4;
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(s.sp==0xffff && s.h==0xd4 && s.l==0xc3 && s.wz==0xd4c3);
+    assert(ram[0xffff]==0xb2 && ram[0]==0xa1 && s.cycles==103);
+    assert(porttool_z80_run(&s,2,0,r,w)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
+    assert(s.ix==0xa1b2 && s.wz==0xa1b2 && ram[0xffff]==1 && ram[0]==0x80 && s.cycles==130);
+
 }
 ''')
             out=root/("probe.exe" if sys.platform=="win32" else "probe")
