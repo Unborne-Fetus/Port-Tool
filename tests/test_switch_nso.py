@@ -1,0 +1,201 @@
+"""Synthetic standalone files generated from original ARM64 instructions."""
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from porttool.formats import FormatError, probe
+from porttool.operations import perform
+from porttool.projects import Workspace
+from porttool.switch_arm64 import ELF, recover
+from test_arm64 import original_arm64_fixture
+
+
+def pack_fixture(path, elf_path):
+    """Write uncompressed hashed NSO0 from independently authored ELF bytes."""
+    elf = ELF(elf_path)
+    blob = bytearray(0x100)
+    struct.pack_into("<4sIII", blob, 0, b"NSO0", 0, 0, 0x38)
+    for i, load in enumerate(elf.segments):
+        raw = load["data"]
+        blob.extend(bytes(16))  # File offsets deliberately differ from mapped addresses.
+        struct.pack_into("<III", blob, 0x10 + i * 16, len(blob), load["address"], len(raw))
+        struct.pack_into("<I", blob, 0x60 + 4 * i, len(raw))
+        blob[0xa0 + i * 32:0xc0 + i * 32] = hashlib.sha256(raw).digest()
+        blob.extend(raw)
+    struct.pack_into("<I", blob, 0x3c, elf.segments[2]["size"] - len(elf.segments[2]["data"]))
+    path.write_bytes(blob)
+    return blob
+
+
+def graphics_fixture(root):
+    """Draw green at rest and red on input; write Framebuffer/PadState to BSS."""
+    _, path = original_arm64_fixture(root)
+    elf = bytearray(path.read_bytes())
+    struct.pack_into("<Q", elf, 64 + 2 * 56 + 40, 0x1100)  # writable PT_LOAD memory size
+    hooks = ("framebufferCreate", "framebufferMakeLinear", "appletMainLoop",
+             "padUpdate", "framebufferBegin", "framebufferEnd")
+    targets = {name: 0x300 + i * 4 for i, name in enumerate(hooks)}
+    code = []
+    def word(value):
+        code.append(value)
+    def pc():
+        return 0x100 + len(code) * 4
+    def bl(name):
+        word(0x94000000 | (((targets[name] - pc()) // 4) & 0x3ffffff))
+    def adr(r, addr):
+        delta = addr - pc()
+        word(0x10000000 | ((delta & 3) << 29) | (((delta >> 2) & 0x7ffff) << 5) | r)
+    def mov(r, val):
+        word(0xd2800000 | (val << 5) | r)
+
+    word(0xaa1e03f4)  # mov x20, x30 (save LR)
+    adr(19, 0x3000)  # framebuffer state at BSS start
+    adr(21, 0x3080)  # pad state in BSS
+    word(0xaa1303e0)  # mov x0, x19
+    for i, n in enumerate((0, 1, 1, 1), 1):
+        mov(i, n)  # unused nwindow, width, height, RGBA8888
+    bl("framebufferCreate")
+    bl("framebufferMakeLinear")
+    top = pc()
+    bl("appletMainLoop")
+    end_branch = len(code)
+    word(0)  # patched cbz x0, exit
+    word(0xaa1503e0)  # mov x0, x21
+    bl("padUpdate")
+    word(0xaa1303e0)
+    mov(1, 0)
+    bl("framebufferBegin")
+    word(0xf9400aa3)  # ldr x3, [x21, #16]
+    word(0xb5000063)  # cbnz x3, red
+    mov(1, 0xff00)  # green
+    word(0x14000002) # b write
+    mov(1, 0xff)    # red
+    word(0xb9000001)  # str w1, [x0]
+    bl("framebufferEnd")
+    word(0x14000000 | (((top - pc()) // 4) & 0x3ffffff))
+    code[end_branch] = 0xb4000000 | ((len(code) - end_branch) << 5)
+    mov(0, 0)
+    word(0xaa1403fe)  # mov x30, x20
+    word(0xd65f03c0)  # ret
+
+    struct.pack_into("<" + "I" * len(code), elf, 0x1100, *code)
+    strings = b"\0"
+    for index, (name, addr, size) in enumerate(
+            [("main", 0x100, len(code) * 4)] + [(name, addr, 4) for name, addr in targets.items()], 1):
+        struct.pack_into("<IBBHQQ", elf, 0x4240 + index * 24, len(strings), 0x12, 0, 1, addr, size)
+        if name != "main":
+            struct.pack_into("<I", elf, 0x1000 + addr, 0xd65f03c0)
+        strings += name.encode() + b"\0"
+    # Place expanded string and symbol tables at independent offsets.
+    elf[0x4000:0x4000 + len(strings)] = strings
+    struct.pack_into("<QQ", elf, 0x4400 + 4 * 64 + 24, 0x4000, len(strings))
+    struct.pack_into("<Q", elf, 0x4400 + 5 * 64 + 32, (len(hooks) + 2) * 24)
+    path.write_bytes(elf)
+    module = root / "fixture.nso"
+    pack_fixture(module, path)
+    return module, path
+
+
+class SwitchNSOTests(unittest.TestCase):
+    def test_cli_compile_native_and_render_input(self):
+        cc = shutil.which("cc") or shutil.which("clang")
+        if not cc:
+            self.skipTest("Native C compiler unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nso, elf = graphics_fixture(root)
+
+            def invoke(*args):
+                return json.loads(subprocess.check_output([sys.executable, "-m", "porttool", *map(str, args)],
+                                                          text=True, timeout=40))
+
+            metadata = probe(nso)
+            self.assertEqual(metadata.format, "switch-nso")
+            self.assertEqual(metadata.segments[2].memory_size, 0x1100)
+            self.assertNotEqual(metadata.segments[1].address, metadata.segments[1].offset)
+            self.assertEqual(invoke("inspect-switch", nso, "--symbols", elf)["status"], "recovered")
+            out = root / "port"
+            recovered = invoke("recompile-switch", nso, "--symbols", elf, "--output", out)
+            self.assertEqual(recovered["input_format"], "switch-nso")
+            self.assertFalse(recovered["cpu_interpreter"])
+            self.assertFalse(recovered["gameplay_tested"])
+            built = invoke("build-switch", out, "--target", "headless", "--compiler", cc)
+            trace = root / "trace.jsonl"
+            inputs = root / "input.txt"
+            inputs.write_text("2 1\n", encoding="ascii")
+            run = subprocess.run([built["output"], "--frames", "4", "--trace", str(trace),
+                                  "--input", str(inputs), "--data-dir", str(root / "saves")],
+                                 check=True, capture_output=True, text=True, timeout=10)
+            self.assertEqual(json.loads(run.stdout)["frames"], 4)
+            frames = [json.loads(line) for line in trace.read_text().splitlines()]
+            self.assertTrue(any(f["green"] == 1 and f["buttons"] == 0 for f in frames))
+            self.assertTrue(any(f["red"] == 1 and f["buttons"] == 1 for f in frames))
+            project = Workspace(root / "work").create(nso)
+            project.configure({"symbols_file": str(elf)})
+            self.assertFalse(perform(project, "recover")["playable"])
+
+    def test_refuses_bad_flags_overlap_data_bss_hash_and_trailer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, elf = original_arm64_fixture(root)
+            nso = root / "fixture.nso"
+            valid = pack_fixture(nso, elf)
+            cases = ((4, 1, "version"), (12, 0x39, "Compressed"), (0x6c, 8, "reserved"),
+                     (0x20, 0x110, "overlapping"), (0x24, 0, "overlapping"),
+                     (0x64, 32, "overlapping"), (0x3c, 0x40000000, "BSS"),
+                     (0xc0, 0, "SHA-256"))
+            for offset, value, error in cases:
+                with self.subTest(error=error, offset=offset):
+                    bad = bytearray(valid)
+                    struct.pack_into("<I", bad, offset, value)
+                    nso.write_bytes(bad)
+                    with self.assertRaisesRegex(FormatError, error):
+                        probe(nso)
+            for bad in (valid + b"x", valid[:-1]):
+                nso.write_bytes(bad)
+                with self.assertRaises(FormatError):
+                    probe(nso)
+
+    def test_mismatch_and_non_text_entry_are_not_emitted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, elf = original_arm64_fixture(root)
+            nso = root / "fixture.nso"
+            pack_fixture(nso, elf)
+            initial = elf.read_bytes()
+            changed = bytearray(initial)
+            changed[0x1100] ^= 1
+            elf.write_bytes(changed)
+            with self.assertRaisesRegex(ValueError, "do not match NSO0 text"):
+                recover(nso, elf, root / "out")
+            changed = bytearray(initial)
+            struct.pack_into("<Q", changed, 0x4240 + 24 + 8, 0x1000)
+            elf.write_bytes(changed)
+            self.assertEqual(recover(nso, elf)["status"], "blocked")
+            with self.assertRaisesRegex(ValueError, "outside executable"):
+                recover(nso, elf, root / "out")
+            self.assertFalse((root / "out").exists())
+
+    def test_refuses_dynamic_linking_interpreter_and_tls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, elf = original_arm64_fixture(root)
+            nso = root / "fixture.nso"
+            pack_fixture(nso, elf)
+            initial = elf.read_bytes()
+            for p_type, reason in ((2, "dynamic linking"), (3, "interpreter"), (7, "thread-local")):
+                changed = bytearray(initial)
+                struct.pack_into("<H", changed, 56, 4)  # e_phnum
+                struct.pack_into("<IIQQQQQQ", changed, 64 + 3 * 56, p_type, 4,
+                                 0x4100, 0, 0, 32, 32, 8)
+                struct.pack_into("<qQ", changed, 0x4100, 1, 12)  # DT_NEEDED
+                elf.write_bytes(changed)
+                with self.subTest(p_type=p_type), self.assertRaisesRegex(ValueError, reason):
+                    recover(nso, elf, root / "out")
+                self.assertFalse((root / "out").exists())

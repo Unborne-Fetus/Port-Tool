@@ -1,4 +1,4 @@
-"""Local NRO/ELF verification and ahead-of-time ARM64 recovery.
+"""Local NRO/NSO/ELF verification and ahead-of-time ARM64 recovery.
 
 This backend deliberately requires matching symbols. It does not decrypt Switch
 packages, execute instructions while translating, or ship a CPU interpreter.
@@ -20,6 +20,7 @@ import sys
 from capstone import arm64 as A
 
 from .arm64 import decoder, emit_function, UnsupportedARM64
+from .switch_nso import read_nso, matched_load_image
 
 LIMIT = 256 * 1024 * 1024
 BASE = 0x10000000
@@ -64,7 +65,10 @@ def _slice(data, offset, size):
 
 
 def read_nro(path):
-    data = _read(path)
+    return _read_nro(_read(path))
+
+
+def _read_nro(data):
     if len(data) < 0x80 or data[0x10:0x14] != b"NRO0":
         raise ValueError("Expected a Switch NRO0 homebrew executable")
     version, size, flags = struct.unpack_from("<III", data, 0x14)
@@ -132,9 +136,18 @@ class ELF:
         if h[9] > 128 or not 0 < h[11] <= 16384 or h[12] >= h[11]:
             raise ValueError("ELF table limits exceeded")
         self.segments = []
+        self.dynamic = []
+        self.interpreter = False
+        self.tls = False
         for i in range(h[9]):
             p = struct.unpack("<IIQQQQQQ", _slice(data, h[4] + i * h[8], 56))
-            if p[0] == 1:
+            if p[0] == 2:  # PT_DYNAMIC
+                self.dynamic.append(_slice(data, p[2], p[5]))
+            elif p[0] == 3:  # PT_INTERP
+                self.interpreter = True
+            elif p[0] == 7:  # PT_TLS
+                self.tls = True
+            elif p[0] == 1:
                 if p[5] > p[6] or p[3] + p[6] > MEMORY // 2:
                     raise ValueError("ELF load segment exceeds memory budget")
                 self.segments.append(dict(address=p[3], data=_slice(data, p[2], p[5]), size=p[6], flags=p[1]))
@@ -161,6 +174,19 @@ class ELF:
                             self.symbols[address] = entry
         if not any(f["name"] == "main" for f in self.symbols.values()):
             raise ValueError("Matching ELF must contain a sized main function symbol")
+
+    def require_standalone(self):
+        if self.interpreter:
+            raise ValueError("NSO0 ELF cannot require an interpreter")
+        if self.tls:
+            raise ValueError("NSO0 ELF thread-local storage is unsupported")
+        # The NSO slice has no dynamic loader. Static, local relocation tables
+        # in the ELF may still be reviewed by the existing recovery stage.
+        for table in self.dynamic:
+            if not table or len(table) % 16:
+                raise ValueError("Invalid NSO0 ELF dynamic table")
+            if any(table):
+                raise ValueError("NSO0 ELF dynamic linking or loader metadata is unsupported")
 
     @staticmethod
     def string(table, offset):
@@ -251,25 +277,36 @@ def callback_roots(instructions, elf, relocations):
 
 
 def recover(nro_path, elf_path, output=None, entries=()):
-    nro = read_nro(nro_path)
+    data = _read(nro_path)
+    is_nso = data.startswith(b"NSO0")
     elf = ELF(elf_path)
-    # elf2nro writes its container header into the reserved crt0 area only.
-    if elf.at(0,0x10)!=nro['data'][:0x10]:
-        raise ValueError("ELF load bytes do not match this NRO crt0; refusing mismatched symbols")
-    for s in elf.segments:
-        start = max(s["address"], 0x80)
-        end = s["address"] + len(s["data"])
-        if end > nro["size"] or (start < end and elf.at(start, end - start) != nro["data"][start:end]):
-            raise ValueError("ELF load bytes do not match this NRO; refusing mismatched symbols")
-    if nro["asset_tail"]:
-        # Icons/NACP are harmless but RomFS needs explicit support before use.
-        tail = nro["data"][nro["size"]:]
-        if len(tail) < 56 or tail[:4] != b"ASET":
-            raise ValueError("Unsupported NRO asset tail")
-        romfs_size = struct.unpack_from("<Q", tail, 48)[0]
-        if romfs_size:
-            raise ValueError("NRO RomFS is not supported by this runtime yet")
+    if is_nso:
+        nro = read_nso(data, MEMORY // 2)
+        image = matched_load_image(nro, elf)
+    else:
+        nro = _read_nro(data)
+        # elf2nro writes its container header into the reserved crt0 area only.
+        if elf.at(0,0x10)!=nro['data'][:0x10]:
+            raise ValueError("ELF load bytes do not match this NRO crt0; refusing mismatched symbols")
+        for s in elf.segments:
+            start = max(s["address"], 0x80)
+            end = s["address"] + len(s["data"])
+            if end > nro["size"] or (start < end and elf.at(start, end - start) != nro["data"][start:end]):
+                raise ValueError("ELF load bytes do not match this NRO; refusing mismatched symbols")
+        if nro["asset_tail"]:
+            # Icons/NACP are harmless but RomFS needs explicit support before use.
+            tail = nro["data"][nro["size"]:]
+            if len(tail) < 56 or tail[:4] != b"ASET":
+                raise ValueError("Unsupported NRO asset tail")
+            romfs_size = struct.unpack_from("<Q", tail, 48)[0]
+            if romfs_size:
+                raise ValueError("NRO RomFS is not supported by this runtime yet")
+        image = bytearray(nro["data"][:nro["size"]])
     relocations = elf.relocations()
+    if is_nso:
+        rw = nro["segments"][2]
+        if any(not rw["address"] <= address <= nro["size"] - 8 for address, _ in relocations):
+            raise ValueError("NSO0 relocations must target initialized writable data")
     roots = [elf.all_symbols["main"]]
     for name in entries:
         if name not in elf.all_symbols:
@@ -310,6 +347,9 @@ def recover(nro_path, elf_path, output=None, entries=()):
         if not f:
             failures.append(f"Direct target {address:#x} has no sized function symbol")
             continue
+        if is_nso and (address == 0 or address + f["size"] > nro["segments"][0]["size"]):
+            failures.append(f"NSO0 function outside executable load bytes: {f['name']}")
+            continue
         if f["name"] in HOOKS:
             hooks[address] = f["name"]
             continue
@@ -335,6 +375,7 @@ def recover(nro_path, elf_path, output=None, entries=()):
         todo.extend(r["target"] for r in referenced)
     report = dict(schema="porttool.switch-aot/1", backend="arm64-static-c", cpu_interpreter=False,
                   abi="libnx-4-framebuffer", input_sha256=nro["sha256"],
+                  input_format="switch-nso" if is_nso else "switch-nro",
                   symbols_sha256=hashlib.sha256(elf.data).hexdigest(),
                   status="blocked" if failures else "recovered", compiled=False, launched=False,
                   gameplay_tested=False, functions=[{k: v for k, v in f.items() if k not in ("code", "pcs")} for f in functions.values()],
@@ -356,7 +397,6 @@ def recover(nro_path, elf_path, output=None, entries=()):
     if failures:
         raise ValueError("ARM64 recovery blocked:\n" + "\n".join(report["unresolved"]))
     output.mkdir(parents=True, exist_ok=True)
-    image = bytearray(nro["data"][:nro["size"]])
     for address, addend in relocations:
         if address < 0 or address + 8 > len(image) or not 0 <= addend < MEMORY:
             raise ValueError("Relocation exceeds guest image/memory")

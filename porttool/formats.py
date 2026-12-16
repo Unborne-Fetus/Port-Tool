@@ -289,10 +289,23 @@ def probe(path):
     r=Reader(Path(path))
     try:
         from .switch_container import LIMIT, probe_switch_container
+        prefix = r.read(0, min(4, r.size))
+        if prefix == b"NSO0":
+            from .switch_arm64 import _read, MEMORY
+            from .switch_nso import read_nso
+            try:
+                n = read_nso(_read(path), MEMORY // 2)
+            except ValueError as error:
+                raise FormatError(str(error)) from error
+            return Image("switch-nso", "aarch64", "switch", "little",
+                segments=[Segment(s["name"], s["address"], s["offset"], s["size"],
+                                  s["size"] + (n["bss"] if s["name"] == "data" else 0),
+                                  s["name"] == "text") for s in n["segments"]],
+                metadata={"bss_size": n["bss"], "flags": n["flags"]},
+                warnings=["Uncompressed standalone NSO0 only; requires the exact matching ELF with symbols."])
         try:
-            pfs = r.read(0, min(4, r.size))
-            if pfs == b"PFS0":
-                container = probe_switch_container(r.read, r.size, pfs)
+            if prefix == b"PFS0":
+                container = probe_switch_container(r.read, r.size, prefix)
             elif r.size >= 0x104 and r.read(0x100, 4) == b"HEAD":
                 container = probe_switch_container(r.read, r.size, r.read(0, min(0x140, r.size)))
             else:

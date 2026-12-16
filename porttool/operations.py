@@ -131,11 +131,11 @@ def recover(project, options, log):
         elif runtime.is_dir():
             shutil.copytree(runtime,stage/"support",dirs_exist_ok=True)
         backend="dolrecomp"
-    elif fmt=="switch-nro" and image["architecture"]=="aarch64":
+    elif fmt in ("switch-nro","switch-nso") and image["architecture"]=="aarch64":
         from .switch_arm64 import recover as recover_switch
         symbol=settings.get("symbols_file", "")
         if not symbol or not Path(symbol).expanduser().is_file():
-            raise ValueError("Select the matching unstripped AArch64 ELF in Symbols. NRO recovery needs verified function boundaries.")
+            raise ValueError("Select the matching unstripped AArch64 ELF in Symbols. Switch recovery needs verified function boundaries.")
         generated=stage/"output"
         switch_report=recover_switch(source,Path(symbol).expanduser(),generated)
         backend="arm64-static-c"
@@ -191,7 +191,7 @@ def recover(project, options, log):
                                   scope="Experimental integer ARM64 and linear framebuffer libnx subset; gameplay remains unverified for this input")
         for blocker in report["blockers"]:
             if blocker["id"]=="function-map":
-                blocker.update(status="resolved",detail="The matching ELF load bytes and function symbols were verified against the NRO.")
+                blocker.update(status="resolved",detail="The matching ELF load bytes and function symbols were verified against the selected Switch executable.")
     if rsp_programs:
         report["recovery"]["static_rsp_programs"]=rsp_programs
     if powerpc_chunk is not None:
