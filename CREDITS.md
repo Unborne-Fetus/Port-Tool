@@ -29,3 +29,10 @@ bundled by Port Tool.
 The optional mapper-0 build adapter invokes a separately supplied, locally
 reviewed [nathsou/smb](https://github.com/nathsou/smb) compiler and runtime
 (Apache-2.0). Those tools and original game data are not bundled.
+
+The experimental Switch backend uses original Port Tool ARM64 lowering and host
+runtime code. Its ABI follows [libnx](https://github.com/switchbrew/libnx) (ISC).
+The opt-in proof downloads a pinned [devkitPro](https://devkitpro.org/) SDK into
+local scratch and builds with [LLVM/Clang](https://llvm.org/). SDKs and homebrew
+game files are not bundled with Port Tool. Source pins, licenses, exact scope,
+and local-only verification are documented in [Switch ARM64](docs/SWITCH_ARM64.md).

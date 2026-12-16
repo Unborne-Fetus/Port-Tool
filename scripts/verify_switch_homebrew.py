@@ -51,7 +51,7 @@ def compile_switch(source, sdk, output, compiler="clang", linker="ld.lld"):
         if not universal:
             raise ValueError("Install full LLVM with the LLD ELF linker")
         linker_command = [universal, "-flavor", "gnu"]
-    command = [*linker_command, "-m", "aarch64elf", "-pie", "--no-dynamic-linker", "--gc-sections", "--no-undefined", "-z", "text", "--build-id=sha1", "-u", "_start", "-u", "main", "-T", str(sdk / "libnx/switch.ld"), str(gcc / "crti.o"), str(gcc / "crtbegin.o"), *map(str, objects), "--start-group", str(sdk / "libnx/lib/libnx.a"), str(lib / "libc.a"), str(lib / "libm.a"), str(gcc / "libgcc.a"), "--end-group", str(gcc / "crtend.o"), str(gcc / "crtn.o"), "-o", str(elf)]
+    command = [*linker_command, "-m", "aarch64elf", "-pie", "--no-dynamic-linker", "--gc-sections", "--no-undefined", "-z", "text", "--build-id=sha1", "-u", "_start", "-u", "main", "-T", str(sdk / "libnx/switch.ld"), str(gcc / "crti.o"), str(gcc / "crtbegin.o"), *map(str, objects), "--start-group", str(sdk / "libnx/lib/libnx.a"), str(lib / "libc.a"), str(lib / "libm.a"), str(lib / "libsysbase.a"), str(gcc / "libgcc.a"), "--end-group", str(gcc / "crtend.o"), str(gcc / "crtn.o"), "-o", str(elf)]
     subprocess.run(command, check=True)
     nro = output / "homebrew.nro"
     pack_nro(elf, nro)
