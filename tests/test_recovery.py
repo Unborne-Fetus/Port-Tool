@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from porttool.projects import Workspace
-from porttool.operations import perform, resource_root
+from porttool.operations import perform, resource_root, _powerpc_partition
 from porttool.handoff import packet
 from fixtures import dol,n64
 
@@ -18,6 +18,16 @@ EMCMAKE=os.environ.get("PORTTOOL_EMCMAKE") or shutil.which("emcmake")
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_default_powerpc_partition_counts_only_executable_bytes(self):
+        def info(*segments):
+            return {"segments":[{"size":n,"executable":code} for n,code in segments]}
+        self.assertEqual((4096,"automatic"),_powerpc_partition(info((1024*1024-1,True),(2**30,False)),{}))
+        two=info((600000,True),(600000,True),(48,False))
+        self.assertEqual((512,"automatic"),_powerpc_partition(two,{}))
+        self.assertEqual((4096,"configured"),_powerpc_partition(two,{"powerpc_chunk_instructions":4096}))
+        with self.assertRaisesRegex(ValueError,"must be an integer"):
+            _powerpc_partition(two,{"powerpc_chunk_instructions":None})
+
     @unittest.skipUnless(DOL,"Real DolRecomp is required")
     def test_unresolved_system_register_lowering_is_reported(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -43,6 +53,7 @@ class RecoveryTests(unittest.TestCase):
                 p.configure({"tools":{"dolrecomp":DOL},"runtime":{"powerpc_chunk_instructions":size}})
                 out=perform(p,"recover")
                 self.assertEqual(size,out["powerpc_chunk_instructions"])
+                self.assertEqual("configured",out["powerpc_chunk_source"])
                 chunks=list((p.root/out["directory"]/"chunks").glob("*.c"))
                 labels={address for f in chunks for address in re.findall(r"(?m)^label_([0-9A-Fa-f]+):",f.read_text())}
                 self.assertEqual(261,len(labels))

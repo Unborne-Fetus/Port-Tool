@@ -226,11 +226,13 @@ the emitted code does not emulate board hardware or schedule interrupts.
 Its assembly receipt and diagnostics do not establish game compatibility.
 The C output can contain literals derived from the selected input; keep it local.
 
-If compiling a large GameCube runtime hits compiler memory limits, set
-`runtime.powerpc_chunk_instructions` to a smaller partition size (128–4096;
-default 4096). Recover again to regenerate the chunks and matching dispatch
-header together. This changes compilation units, not the selected CPU or
-floating-point semantics. Check runtime behavior and performance again.
+PowerPC recovery defaults to 512 guest instructions per C partition when
+a DOL contains at least 1 MiB of executable sections, and 4096 for smaller
+inputs. If your host compiler still runs out of memory, set
+`runtime.powerpc_chunk_instructions` explicitly (128–4096), then recover
+again. The receipt records the setting and whether it was automatic.
+The partition changes compilation units, not guest addresses, the selected
+CPU, or floating-point semantics.
 
 The startup C ABI also exposes an explicit interrupt entry point for a host
 that already schedules a board. It supports the CPU-level NMI and IM 1

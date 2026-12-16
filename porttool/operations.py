@@ -86,14 +86,26 @@ def _audit(directory):
     write_json(directory/"porttool-audit.json",audit);return audit
 
 
+def _powerpc_partition(image, runtime):
+    """Choose deterministic compilation units without changing any guest addresses."""
+    if "powerpc_chunk_instructions" in runtime:
+        size=runtime["powerpc_chunk_instructions"]
+        if type(size) is not int or not 128 <= size <= 4096:
+            raise ValueError("runtime.powerpc_chunk_instructions must be an integer from 128 to 4096")
+        return size, "configured"
+    text_bytes=sum(segment["size"] for segment in image["segments"] if segment["executable"])
+    # Large executables otherwise create oversized C functions that can exhaust
+    # host compiler memory even at modest optimization. Only split code units.
+    return (512 if text_bytes >= 1024 * 1024 else 4096), "automatic"
+
+
 def recover(project, options, log):
     source,settings=verify_source(project);report=project.report();image=report["image"]
     run_id=uuid.uuid4().hex[:12];stage=project.root/"recovery"/run_id;stage.mkdir(parents=True)
     fmt=image["format"]; lowered=[]; exclusions={}; powerpc_chunk=None
     if fmt in ("dol","gamecube-disc"):
-        powerpc_chunk=settings.get("runtime",{}).get("powerpc_chunk_instructions",4096)
-        if type(powerpc_chunk) is not int or not 128 <= powerpc_chunk <= 4096:
-            raise ValueError("runtime.powerpc_chunk_instructions must be an integer from 128 to 4096")
+        powerpc_chunk, partition_source=_powerpc_partition(image,settings.get("runtime",{}))
+        log(f"PowerPC C partition: {powerpc_chunk} guest instructions ({partition_source})")
         tool=find_tool("dolrecomp",settings);input_file=_dol_input(source,report,stage)
         cpu="broadway" if settings.get("platform")=="wii" else "gekko"
         run([tool,"--gamecube","--cpu",cpu,"--game-id",image["metadata"].get("disc_id","PORT00"),"-j2",str(input_file),str(stage/"output")],stage,log,
@@ -143,6 +155,7 @@ def recover(project, options, log):
     report["recovery"]={"backend":backend,"directory":generated.relative_to(project.root).as_posix(),"run_id":run_id,"c_files":audit["c_files"],"fallback_sites":audit["fallback_sites"],"manifest":(stage/"files.json").relative_to(project.root).as_posix(),"artifact_count":len(files),"playable":False}
     if powerpc_chunk is not None:
         report["recovery"]["powerpc_chunk_instructions"]=powerpc_chunk
+        report["recovery"]["powerpc_chunk_source"]=partition_source
     if lowered:
         report["recovery"]["static_sites_lowered"]=len(lowered)
         report["recovery"]["static_lowering_manifest"]=str((stage/"static-lowering.json").relative_to(project.root))

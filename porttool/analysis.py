@@ -17,7 +17,7 @@ def capabilities():
         "local_imports":["ZIP chips to reviewed Z80 address maps (assemble-z80 and inspect-z80)"],
         "recovery_backends":[{"id":"dolrecomp","input":"DOL / GameCube disc","status":"available with bundled compiler"},
                              {"id":"n64recomp","input":"N64 ROM with reviewed symbol map / MIPS ELF with symbols","status":"available with bundled compiler"}],
-        "experimental":["Z80 static reset-code subset (emit-z80-startup); no board runtime"],
+        "experimental":["Z80 static C subset (emit-z80-startup and emit-z80-board); bring a reviewed host adapter"],
         "build_targets":["native CMake project","web CMake project via Emscripten","recovered PowerPC CPU library"],
         "limitations":["Architecture detection and source generation do not establish gameplay compatibility.","Graphics, sound, input, storage, boot behavior and dynamic code need a working runtime adapter.","New architectures can add backends without adding a title whitelist."]}
 
