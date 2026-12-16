@@ -6,8 +6,8 @@ from __future__ import annotations
 PLATFORMS = (
     ("gb", "Game Boy", "experimental", "Fixed-cartridge static startup subset; no full video, audio, or mapper runtime."),
     ("gbc", "Game Boy Color", "experimental", "Fixed-cartridge static startup subset; no full CGB runtime."),
-    ("gba", "Game Boy Advance", "analysis", "Bounded ARM/Thumb reset analysis; full static recovery and runtime remain open."),
-    ("snes", "Super Nintendo", "experimental", "LoROM static backdrop/input demo subset; no full SNES runtime."),
+    ("gba", "Game Boy Advance", "experimental", "Mode 3 direct ARM browser homebrew verified. Thumb, audio, saves and broad graphics remain open."),
+    ("snes", "Super Nintendo", "experimental", "One-bank LoROM browser homebrew verified with guest sprites and controls; no full SNES runtime."),
     ("sms", "Master System", "experimental", "Fixed linear cartridge homebrew verified with controller, Mode 4 graphics and audio; no broad mapper coverage."),
     ("game-gear", "Game Gear", "experimental", "Fixed linear cartridge homebrew verified with controller, Mode 4 graphics and audio; no broad mapper coverage."),
     ("genesis", "Genesis / Mega Drive", "experimental", "Reviewed 68000 recovery; Z80, graphics, and whole-game coverage remain open."),

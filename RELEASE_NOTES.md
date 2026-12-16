@@ -11,3 +11,5 @@ Before publication CI checks real recovery/native execution on distinct syntheti
 Reviewed N64 audio microcode can now be statically recovered alongside CPU code. A separate mapper-0 adapter can build verified game-chip ZIPs with a trusted, local compiler and runtime; it does not recreate the PlayChoice cabinet BIOS. No original game data is bundled.
 
 The workbench now lists the sixteen retro expansion platforms and distinguishes format identification, experimental source proofs, and playable builds. This update adds limited static Master System/Game Gear builds verified on authored homebrew, GB/GBC startup recovery, a narrow interactive SNES browser bootstrap, Sony executable/disc analysis and a PS1 leaf proof, plus reviewed Neo Geo program mapping. No commercial title compatibility or original ROM redistribution is implied.
+
+A second retro batch adds playable authored browser demonstrations for SNES (guest-written sprites, movement and a goal) and GBA (static ARM, Mode 3 bitmap and keypad input). This is not broad retail compatibility.

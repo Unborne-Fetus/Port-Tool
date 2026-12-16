@@ -58,7 +58,7 @@ def main(argv=None):
     p=commands.add_parser("inspect-switch");p.add_argument("input",type=Path);p.add_argument("--symbols",type=Path,required=True);p.add_argument("--entry",action="append",default=[])
     p=commands.add_parser("recompile-switch");p.add_argument("input",type=Path);p.add_argument("--symbols",type=Path,required=True);p.add_argument("--output",type=Path,required=True);p.add_argument("--entry",action="append",default=[])
     p=commands.add_parser("build-switch");p.add_argument("directory",type=Path);p.add_argument("--target",choices=["windows","headless","web"],default="windows");p.add_argument("--compiler")
-    for name in ("recover-gb-startup", "recover-ps1-leaf", "build-snes-bootstrap"):
+    for name in ("recover-gb-startup", "recover-ps1-leaf", "build-snes-bootstrap", "build-gba-mode3"):
         p=commands.add_parser(name);p.add_argument("input",type=Path);p.add_argument("output",type=Path)
     p=commands.add_parser("serve");p.add_argument("--port",type=int,default=0);p.add_argument("--no-open",action="store_true")
     args=parser.parse_args(argv);log=lambda line:print(line,file=sys.stderr,flush=True)
@@ -93,6 +93,9 @@ def main(argv=None):
             with args.output.open("x",encoding="utf-8",newline="\n") as f:
                 f.write(source)
             result={"source_sha256":sha256(data).hexdigest(),"scope":"bounded PS1 arithmetic leaf","gameplay_verified":False}
+        elif args.command=="build-gba-mode3":
+            from .arm7frame import build_web
+            result=build_web(args.input,args.output)
         elif args.command=="build-snes-bootstrap":
             from .snes_static import build_snes_static
             result=build_snes_static(args.input,args.output)

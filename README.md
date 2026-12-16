@@ -57,7 +57,11 @@ title-specific test receipt can establish actual gameplay for a given build.
 - `porttool recover-gb-startup input.gb startup.c`: reviewed fixed-cartridge
   SM83 subset. Supply a host for memory and peripherals.
 - `porttool build-snes-bootstrap input.sfc new-output-directory`: one-bank
-  LoROM bootstrap producing a browser CGRAM/backdrop and A-button proof.
+  LoROM browser player with two guest-written sprites, backdrop and keyboard
+  input. An authored test title reaches its goal without a CPU interpreter.
+- `porttool build-gba-mode3 input.gba new-output.html`: bounded ARM-only startup
+  compiled into a self-contained browser Mode 3 player with arrow keys. No
+  Thumb, audio, saves or broader PPU behavior is supported by this path.
 - `porttool recover-ps1-leaf input.exe leaf.c`: audited, bounded PS1 arithmetic
   leaf only, with explicit return and delay-slot validation.
 - `porttool inspect-neogeo-program input.zip mapping.json`: exact-hash ZIP
