@@ -49,6 +49,11 @@ async def main():
                 await wait('document.getElementById("jobState").textContent==="recover · succeeded"',120)
                 await page.locator('[data-action="build"][data-target="cpu"]').click()
                 await wait('document.getElementById("jobState").textContent==="build · succeeded"',120)
+                await page.get_by_role("button",name="Verify build files").click()
+                await wait('document.getElementById("jobState").textContent==="verify-build · succeeded"')
+                await wait('document.getElementById("message").textContent.includes("Gameplay was not checked.")')
+                assert "Gameplay verification: not recorded" in await page.locator("#buildResults").inner_text()
+
                 await page.locator('[data-action="build"][data-target="native"]').click()
                 await wait('document.getElementById("jobState").textContent==="build · failed"')
                 await page.locator('#handoffButton').click();await page.locator('#issueTitle').wait_for(state='visible')
@@ -81,13 +86,13 @@ async def main():
                 await page.set_viewport_size({'width':390,'height':844})
                 assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Mobile view overflows'
                 await page.screenshot(path=str(out/'desktop-narrow.png'),full_page=True)
-                (out/'result.json').write_text(json.dumps({'packaged_app_launched':True,'bundled_recovery':True,'cpu_library_compiled':True,'missing_runtime_reproduced':True,'handoff_exported':True,'selected_files_exported':True,'reply_imported':True,'patch_downloaded_review_only':True,'source_unchanged':True,'page_errors':errors},indent=2))
+                (out/'result.json').write_text(json.dumps({'packaged_app_launched':True,'bundled_recovery':True,'cpu_library_compiled':True,'artifact_checks_passed':True,'missing_runtime_reproduced':True,'handoff_exported':True,'selected_files_exported':True,'reply_imported':True,'patch_downloaded_review_only':True,'source_unchanged':True,'page_errors':errors},indent=2))
             except Exception as error:
                 await page.screenshot(path=str(out/'failure.png'),full_page=True)
                 (out/'failure.txt').write_text(str(error).replace(url,'[local session]')+'\nPage errors: '+json.dumps(errors))
                 raise
             await browser.close()
-            print('Packaged desktop app: upload, recovery, CPU build, known failure, and handoff export passed.')
+            print('Packaged desktop app: upload, recovery, CPU build, artifact verification, known failure, and handoff export passed.')
     finally:
         process.terminate()
         try:process.wait(timeout=10)
