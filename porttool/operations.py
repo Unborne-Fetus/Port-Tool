@@ -15,7 +15,7 @@ from .formats import canonical_n64, sha256, safe_member
 from .projects import write_json
 from .powerpc import lower_static_gekko, stage_support
 from .runtime import stage_runtime
-from .n64 import reviewed_exclusions
+from .n64 import reviewed_exclusions, reviewed_static_options, rsp_recompile_config
 
 
 def resource_root():
@@ -79,6 +79,10 @@ def _audit(directory):
         for number,line in enumerate(text.splitlines(),1):
             if re.search(r"\b(?:ppc_fallback_instruction|ppc_exec_fallback|cpu_ppc_exec_fallback|RECOMP_FUNC_NOT_FOUND)\s*\(",line):
                 fallbacks.append({"file":str(path.relative_to(directory)),"line":number,"code":line.strip()[:300]})
+    for path in directory.glob("*_rsp.cpp"):
+        for number,line in enumerate(path.read_text(encoding="utf-8",errors="replace").splitlines(),1):
+            if re.search(r"\breturn\s+RspExitReason::Unsupported\b",line):
+                fallbacks.append({"file":str(path.relative_to(directory)),"line":number,"code":line.strip()[:300]})
     for path in directory.rglob("*smc*.txt"):
         smc+=path.read_text(encoding="utf-8",errors="replace").splitlines()[:1000]
     audit={"c_files":len(cfiles),"fallback_sites":len(fallbacks),"sites":fallbacks[:2000],"self_modifying_code_notes":smc[:1000],
@@ -102,7 +106,7 @@ def _powerpc_partition(image, runtime):
 def recover(project, options, log):
     source,settings=verify_source(project);report=project.report();image=report["image"]
     run_id=uuid.uuid4().hex[:12];stage=project.root/"recovery"/run_id;stage.mkdir(parents=True)
-    fmt=image["format"]; lowered=[]; exclusions={}; powerpc_chunk=None
+    fmt=image["format"]; lowered=[]; exclusions={}; powerpc_chunk=None; rsp_programs=[]; n64_options={}
     if fmt in ("dol","gamecube-disc"):
         powerpc_chunk, partition_source=_powerpc_partition(image,settings.get("runtime",{}))
         log(f"PowerPC C partition: {powerpc_chunk} guest instructions ({partition_source})")
@@ -137,15 +141,31 @@ def recover(project, options, log):
             if not settings.get("symbols_file") or not symbol.is_file(): raise ValueError("Provide a reviewed function/symbol TOML in project settings. The ROM header does not supply function boundaries.")
             exclusions=reviewed_exclusions(settings.get("runtime",{}).get("n64_reviewed_exclusions"),
                                            report["source"]["sha256"],symbol)
+            n64_options=reviewed_static_options(settings.get("runtime",{}).get("n64_static"),
+                                                report["source"]["sha256"],source.stat().st_size)
             canonical=stage/"input.z64"
             with source.open("rb") as src,canonical.open("xb") as dest:
                 for chunk in iter(lambda:src.read(1024*1024),b""):dest.write(canonical_n64(chunk,image["metadata"]["byte_order"]))
             config+="entrypoint = "+hex(image["entry"])+"\nrom_file_path = "+json.dumps(str(canonical))+"\nsymbols_file_path = "+json.dumps(str(symbol.resolve()))+"\n"
         else: config+="elf_path = "+json.dumps(str(source))+"\n"
+        if n64_options.get("use_absolute_symbols"):
+            config+="use_absolute_symbols = true\n"
         if exclusions:
             config+="\n[patches]\nignored = "+json.dumps(list(exclusions))+"\n"
             log(f"{len(exclusions)} reviewed N64 symbols excluded from translation; runtime must verify their handling")
         conf=stage/"recompile.toml";conf.write_text(config,encoding="utf-8");run([tool,str(conf)],stage,log);backend="n64recomp"
+        for spec in n64_options.get("rsp", []):
+            name=spec["function"]
+            output=generated/f"{name}_rsp.cpp"
+            if output.exists():
+                raise ValueError("Reviewed RSP output collides with recovered CPU source")
+            rsp_config=stage/f"{name}_rsp.toml"
+            rsp_config.write_text(rsp_recompile_config(canonical,output,spec),encoding="utf-8")
+            run([find_tool("RSPRecomp",settings),str(rsp_config)],stage,log)
+            if not output.is_file() or output.is_symlink() or output.stat().st_size == 0:
+                raise RuntimeError("RSPRecomp did not produce the reviewed static source")
+            rsp_programs.append({"function":name,"artifact":output.name,
+                                 "text_offset":spec["text_offset"],"text_size":spec["text_size"]})
     else:
         raise ValueError("This input has analysis support but no C recovery backend yet. Extract its executable or implement an architecture backend; no emulator fallback will be used.")
     audit=_audit(generated)
@@ -153,6 +173,8 @@ def recover(project, options, log):
     files=[{"path":p.relative_to(project.root).as_posix(),"size":p.stat().st_size,"sha256":sha256(p)} for p in generated.rglob("*") if p.is_file()]
     write_json(stage/"files.json",files)
     report["recovery"]={"backend":backend,"directory":generated.relative_to(project.root).as_posix(),"run_id":run_id,"c_files":audit["c_files"],"fallback_sites":audit["fallback_sites"],"manifest":(stage/"files.json").relative_to(project.root).as_posix(),"artifact_count":len(files),"playable":False}
+    if rsp_programs:
+        report["recovery"]["static_rsp_programs"]=rsp_programs
     if powerpc_chunk is not None:
         report["recovery"]["powerpc_chunk_instructions"]=powerpc_chunk
         report["recovery"]["powerpc_chunk_source"]=partition_source
@@ -181,10 +203,44 @@ def runtime_cmake_options(runtime, target):
     return [f"-D{key}:BOOL={'ON' if value else 'OFF'}" for key, value in sorted(switches.items())]
 
 
+def _record_compiled(project, report, stage, target, output, **details):
+    if not output:
+        raise RuntimeError("The compiler did not produce the declared target")
+    record={"id":stage.name,"target":target,"state":"compiled","gameplay_verified":False,"created_at":datetime.now(timezone.utc).isoformat(),
+            "artifacts":[{"path":p.relative_to(project.root).as_posix(),"sha256":sha256(p),"size":p.stat().st_size} for p in output],
+            **details}
+    write_json(stage/"result.json",record);report["builds"].append(record);project.save(report);return record
+
+
+def _build_mapper0(project, report, settings, source, stage, target, log):
+    from .mapper0 import build_mapper0
+    runtime=settings["runtime"]; layout=runtime["mapper0"]
+    if report["image"]["format"]!="zip" or target not in ("native","web"):
+        raise ValueError("The reviewed mapper-0 adapter builds ZIP game-chip sets for native or web")
+    if (not isinstance(layout,dict) or set(layout)-{"profile","sdl_include","sdl_library","sdl_runtime"}
+            or not isinstance(layout.get("profile"),dict) or not isinstance(runtime.get("source_dir"),str)
+            or not runtime["source_dir"]):
+        raise ValueError("Configure a trusted runtime.source_dir and runtime.mapper0.profile before building")
+    if not all(isinstance(layout.get(key,""),str) for key in ("sdl_include","sdl_library","sdl_runtime")):
+        raise ValueError("SDL2 include and library settings must be paths")
+    result=build_mapper0(source,layout["profile"],runtime["source_dir"],stage/"output",target,log,
+                         node=find_tool("node",settings),cc=find_tool("cc",settings) if target=="native" else "cc",
+                         sdl_include=layout.get("sdl_include"),sdl_library=layout.get("sdl_library"),
+                         sdl_runtime=layout.get("sdl_runtime"))
+    for blocker in report["blockers"]:
+        if blocker["id"] in ("executable-layout","recovery-backend"):
+            blocker["status"]="resolved"
+            blocker["detail"]="The reviewed mapper-0 game chips were verified and statically compiled. Cabinet BIOS behavior is out of scope."
+    return _record_compiled(project,report,stage,target,[stage/"output"/name for name in result["files"]],
+                            backend="mapper0-static",runtime_scope=result["scope"])
+
+
 def build(project, options, log):
-    _,settings=verify_source(project);report=project.report();target=options.get("target","native")
+    source,settings=verify_source(project);report=project.report();target=options.get("target","native")
     if target not in ("native","web","cpu"): raise ValueError("Target must be native, web, or cpu")
     stage=project.root/"builds"/(target+"-"+uuid.uuid4().hex[:10]);stage.mkdir(parents=True)
+    if "mapper0" in settings.get("runtime",{}):
+        return _build_mapper0(project,report,settings,source,stage,target,log)
     toolchain_args=[];runtime_args=[]
     if target=="cpu":
         recovery=report.get("recovery")
@@ -228,10 +284,7 @@ def build(project, options, log):
     else:
         output=[build_dir/p for p in artifacts]
         if any(not p.is_file() for p in output): raise RuntimeError("Build completed, but a declared output artifact is missing")
-    if not output: raise RuntimeError("The compiler did not produce the declared target")
-    record={"id":stage.name,"target":target,"state":"compiled","gameplay_verified":False,"created_at":datetime.now(timezone.utc).isoformat(),
-            "artifacts":[{"path":p.relative_to(project.root).as_posix(),"sha256":sha256(p),"size":p.stat().st_size} for p in output]}
-    write_json(stage/"result.json",record);report["builds"].append(record);project.save(report);return record
+    return _record_compiled(project,report,stage,target,output)
 
 
 def verify_build(project, build_id=None):

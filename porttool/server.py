@@ -4,21 +4,50 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
 import mimetypes
+import re
 import secrets
 import threading
 import uuid
 import webbrowser
 from urllib.parse import urlparse, parse_qs
 from .analysis import capabilities
-from .operations import perform, resource_root, run_task, verify_build
+from .operations import perform, resource_root, run_task, verify_build, verify_source
 from .handoff import packet, template
 from .projects import write_json
+from .formats import extract_member, safe_member
 from datetime import datetime, timezone
 from .exchange import make_outgoing, import_review, reviews, review_file
 
 
 def make_server(workspace, port=0):
     token=secrets.token_urlsafe(32);jobs={};lock=threading.RLock()
+    def import_archive_member(project, options, log):
+        if not isinstance(options,dict) or set(options)!={"member"} or not isinstance(options["member"],str):
+            raise ValueError("Select one exact archive member")
+        member=options["member"]
+        name=safe_member(member).name
+        source,_=verify_source(project)
+        report=project.report()
+        image=report["image"]
+        matches=[asset for asset in image["assets"] if asset["path"]==member]
+        if (image["format"] not in ("zip","7z") or len(matches)!=1
+                or not 0<matches[0]["size"]<=512*1024**2):
+            raise ValueError("Select one listed file of at most 512 MiB from the verified archive")
+        suffix=Path(name).suffix.lower()
+        ext=suffix if re.fullmatch(r"\.[a-z0-9]{1,8}",suffix) else ".bin"
+        dest=workspace.root/".inputs"/uuid.uuid4().hex/("archive-member"+ext)
+        log("Extracting the single selected member locally.")
+        extract_member(source,member,dest)
+        try:
+            child=workspace.create(dest,name,log)
+        except BaseException:
+            dest.unlink(missing_ok=True)
+            raise
+        result=child.report()
+        result["derived_from"]={"project_id":report["id"],"source_sha256":report["source"]["sha256"],"member":member}
+        child.save(result)
+        return {"project_id":result["id"]}
+
     def start(project, action, options=None, task=None):
         with lock:
             if any(j["state"]=="running" and j.get("project_id")==project.report()["id"] for j in jobs.values()):raise ValueError("This project already has a running action")
@@ -32,6 +61,8 @@ def make_server(workspace, port=0):
                 try:
                     if task is not None:
                         result=run_task(project,task,log)
+                    elif action=="archive-member":
+                        result=import_archive_member(project,options,log)
                     elif action=="verify-build":
                         result=verify_build(project,(options or {}).get("build_id"))
                         log(f'Build files checked: {result["artifact_count"]}. Gameplay was not checked.')

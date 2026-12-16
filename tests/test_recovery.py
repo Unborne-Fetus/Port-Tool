@@ -15,6 +15,7 @@ from fixtures import dol,n64
 
 DOL=os.environ.get("PORTTOOL_DOLRECOMP") or shutil.which("dolrecomp")
 N64=os.environ.get("PORTTOOL_N64RECOMP") or shutil.which("N64Recomp")
+RSP=os.environ.get("PORTTOOL_RSPRECOMP") or shutil.which("RSPRecomp")
 EMCMAKE=os.environ.get("PORTTOOL_EMCMAKE") or shutil.which("emcmake")
 
 
@@ -156,5 +157,33 @@ class RecoveryTests(unittest.TestCase):
             out=perform(p,"recover");self.assertEqual(out["backend"],"n64recomp");self.assertGreater(out["c_files"],0)
             sources="\n".join(f.read_text() for f in (p.root/out["directory"]).rglob("*.c"))
             self.assertIn("ctx->r2",sources);self.assertIn("ADD32",sources)
+
+    @unittest.skipUnless(N64 and RSP,"Real N64Recomp and RSPRecomp are required")
+    def test_static_rsp_comes_from_same_canonical_input_and_is_staged(self):
+        from hashlib import sha256
+        from porttool.runtime import stage_runtime
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);source=root/"input.v64";data=bytearray(n64("v64"))
+            data[0x1040:0x1044]=bytes.fromhex("00000d00")  # RSP BREAK, byte-swapped.
+            source.write_bytes(data)
+            symbols=root/"symbols.toml"
+            symbols.write_text('[[section]]\nname=".text"\nrom=0x1000\nvram=0x80000400\nsize=12\nfunctions=[{name="entry",vram=0x80000400,size=12}]\n')
+            p=Workspace(root/"work").create(source)
+            p.configure({"tools":{"N64Recomp":N64,"RSPRecomp":RSP},"symbols_file":str(symbols),
+                         "runtime":{"n64_static":{"source_sha256":sha256(data).hexdigest(),
+                             "use_absolute_symbols":True, "rsp":[{"text_offset":0x1040,"text_size":4,
+                             "text_address":0x04001080,"function":"test_rsp","targets":[]}]}}})
+            out=perform(p,"recover")
+            self.assertFalse(out["playable"])
+            generated=p.root/out["directory"]/"test_rsp_rsp.cpp"
+            compiled=generated.read_text()
+            self.assertIn("test_rsp",compiled)
+            self.assertIn("RspExitReason::Broke",compiled)
+            manifest=json.loads((p.root/out["manifest"]).read_text())
+            self.assertIn(sha256(generated.read_bytes()).hexdigest(),[f["sha256"] for f in manifest])
+            template=root/"template";template.mkdir();(template/"CMakeLists.txt").touch()
+            stage_runtime(p,template,"generated",root/"ready")
+            self.assertEqual((root/"ready/generated/test_rsp_rsp.cpp").read_bytes(),generated.read_bytes())
+
 
 if __name__=="__main__":unittest.main()

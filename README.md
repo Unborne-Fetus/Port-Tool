@@ -29,9 +29,9 @@ input, extracted strings, saves, environment, settings, or logs.
 
 | Work | Support |
 | --- | --- |
-| Header/load-map analysis | N64 z64/v64/n64, DOL, GameCube disc, ELF32/64, PE32/64 |
-| Instruction sampling | MIPS, PowerPC, x86/x64, ARM, AArch64, RISC-V through Capstone |
-| Outer containers | ZIP inventory and safe member extraction; RVZ identification |
+| Header/load-map analysis | N64 z64/v64/n64, DOL, GameCube disc, Genesis 68000, GBA ARM7TDMI, SNES reset candidates, ELF32/64, PE32/64 |
+| Instruction sampling | MIPS, PowerPC, 68000, x86/x64, ARM, AArch64, RISC-V through Capstone |
+| Outer containers | ZIP inventory and safe member extraction; optional 7-Zip inventory and single-file extraction; RVZ identification |
 | Editable C recovery | DOL/GameCube disc through DolRecomp; N64 ROM with reviewed function TOML or suitable symbol-bearing MIPS ELF through N64Recomp |
 | Compilation | Recovered PowerPC CPU static library; attached native/web CMake runtime projects |
 | Assets | File-table extraction from uncompressed GameCube discs |
@@ -284,3 +284,72 @@ addresses. The host adapter must still supply memory, peripherals and
 scheduling; C emission alone does not certify a playable build. The
 generated units can contain protected input-derived constants. Keep them
 and the mapped chip files private and out of Git and Site handoffs.
+
+### Recover reviewed N64 microcode
+
+Some N64 programs dispatch separate RSP tasks for audio. For a known cartridge
+revision, configure the trusted local RSPRecomp executable under
+tools.RSPRecomp and a source-bound runtime.n64_static plan:
+
+    {
+      "source_sha256": "<exact SHA-256 of the selected input>",
+      "use_absolute_symbols": true,
+      "rsp": [
+        {
+          "function": "reviewed_audio",
+          "text_offset": 4096,
+          "text_size": 64,
+          "text_address": 67113088,
+          "targets": [4224, 4232]
+        }
+      ]
+    }
+
+These are example offsets, not an automatic discovery strategy. Use reviewed
+ROM offsets, the actual IMEM code load address, and the reviewed low 13-bit
+IMEM offsets for computed jumps. The resulting C++ source is generated from
+the same verified canonical cartridge as the CPU C, recorded in the recovery
+manifest and staged with it. The trusted runtime still has to wire the
+appropriate task dispatch to that function. Generated sources do not by
+themselves verify audio or gameplay. No data files or ROM are added to the
+handoff.
+
+### Build a reviewed mapper-0 game-chip ZIP
+
+For a supported 32 KiB program + 8 KiB graphics cartridge, the mapper-0
+adapter verifies the exact selected ZIP chips against a reviewed profile.
+It builds static game code with a separately supplied trusted compiler and
+runtime. It does not run a CPU interpreter or recreate PlayChoice cabinet
+BIOS, menu, credits, timer, or security hardware.
+
+Prepare a trusted mapper-0 runtime with `porttool-recompiler.mjs`,
+`porttool-runtime.wasm`, `porttool-selected.map`,
+`porttool-native-routines.txt`, `web/link.js`, `web/cartridge.js`, its
+C support sources under `codegen/`, and its upstream license. The profile
+schema is `porttool.mapper0-chips/1`: set `cart_sha256` to the concatenated
+PRG and CHR digest, list the exact ZIP `chips` with `member`, `role`, `size`,
+and `sha256`, and supply reviewed `runtime_sha256` entries for `compiler`,
+`runtime`, `map` and `native_routines`. An optional `cabinet` chip is
+verified but not used for gameplay. Select the profile object in local
+settings as `runtime.mapper0.profile` and its trusted checkout as
+`runtime.source_dir`. Never run or configure an untrusted runtime.
+
+Build through the normal **Build** tab or `porttool build PROJECT_ID --target web`.
+Both targets require Node.js. Native also requires a C11-compatible compiler
+and SDL2 headers and library (local `tools.cc`, `runtime.mapper0.sdl_include`
+and `runtime.mapper0.sdl_library`). Windows also needs the matching
+`runtime.mapper0.sdl_runtime` path for SDL2.dll. The output is recorded with local hashes.
+Serve the web output over private localhost HTTP for testing, not a
+public site. It contains original or game-derived data. **Verify build files**
+checks integrity only; playtesting is separate.
+
+For source installs, enable 7-Zip member support with `python -m pip install -e ".[archives]"`. Use **Extract and analyze** in the Code tab to import one selected file, or use `porttool analyze archive.7z` to list members or `porttool extract archive.7z "member name" output.rom` to extract one selected file without overwriting an existing file. The portable build can recognize the container without the optional dependency.
+
+SNES analysis reports ambiguous reset-window candidates without inventing a mapper. `porttool normalize-snes-mirrors INPUT OUTPUT` can write a new local copy for proven identical mirrors, with before/after digests. It never selects a mapper or marks gameplay as verified.
+
+For a trusted local GenesisRecomp and reviewed cartridge-specific profile, use `porttool recover-genesis INPUT OUTPUT --compiler PATH --profile PATH --sha256 HASH`. Missing audit markers or unresolved targets leave only a local diagnostic, never buildable partial source. Passing recovers 68000 C only; the audio CPU and host runtime remain separate.
+
+GBA analysis checks the cartridge header and follows a bounded set of direct
+ARM and Thumb reset paths. Same-block ROM literals can establish some
+mode-switch targets. The report lists unresolved indirect transfers instead
+of treating a disassembly sweep as a complete function map.

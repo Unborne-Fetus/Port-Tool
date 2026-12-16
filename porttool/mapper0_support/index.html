@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Port Tool · Mapper 0 player</title>
+<style>
+body{margin:0;min-height:100dvh;display:grid;place-content:center;gap:12px;background:#111;color:white;font:16px system-ui;text-align:center}canvas{width:min(100vw,768px);image-rendering:pixelated;background:#000;max-height:80dvh;object-fit:contain}p{margin:0}button{justify-self:center;font:inherit;padding:.4em 1em}
+</style>
+<canvas width="256" height="240" aria-label="Game"></canvas>
+<button disabled>Play</button><p id="status" role="status">Loading static game…</p>
+<p>Enter: Start · Arrows: Move · Z: Jump · X: Run</p>
+<script type="module" src="player.js"></script>

@@ -6,6 +6,7 @@ import hashlib
 import struct
 import zipfile
 import stat
+from . import sevenzip
 
 
 class FormatError(ValueError):
@@ -230,12 +231,69 @@ def safe_member(name):
     return path
 
 
+def _genesis(r, h):
+    console = h[0x100:0x110].decode("ascii","replace").strip(" \0")
+    sp, entry = struct.unpack_from(">II",h,0)
+    rom_start, rom_end = struct.unpack_from(">II",h,0x1a0)
+    if r.size & 1 or entry < 0x200 or entry & 1 or entry + 2 > r.size or entry > 0xffffff:
+        raise FormatError("Genesis cartridge has an invalid or truncated 68000 reset vector")
+    # The reset vector can be clear, e.g. the startup code sets A7 itself.
+    # Do not label the entire data region executable: only sample from entry.
+    span = min(r.size-entry,0x100000)
+    def field(lo,hi):
+        return h[lo:hi].decode("ascii","replace").strip(" \0")
+    title = field(0x150,0x180) or field(0x120,0x150)
+    warnings = ["Reset vectors and bounded 68000 sampling do not establish executable coverage. "
+                "Code, data, dynamic dispatch targets and the separate Z80 program need review."]
+    if rom_start != 0 or rom_end + 1 != r.size:
+        warnings.append("Header ROM span differs from the file size; review mapper, padding or dump layout.")
+    if console.upper().startswith("SEGA SSF"):
+        warnings.append("This header advertises a banked cartridge; the flat reset sample does not map switched banks.")
+    return Image("genesis-rom","m68k","genesis","big",entry,
+        [Segment("68000 reset sample",entry,entry,span,span,True,"raw cartridge; not code bounds")],
+        metadata={"console":console,"title":title,"product_code":field(0x180,0x18e),
+          "region":field(0x1f0,0x200),"initial_stack":sp,"rom_start":rom_start,"rom_end":rom_end,
+          "header_checksum":struct.unpack_from(">H",h,0x18e)[0]},
+        warnings=warnings)
+
+
+def _gba(r, h):
+    """Recognize a standard GBA Game Pak without trusting its filename."""
+    reset = int.from_bytes(h[:4], "little")
+    if (h[0xb2] != 0x96 or h[4:12] != bytes.fromhex("24ffae51699aa221")
+            or reset >> 24 != 0xea):
+        return None
+    if r.size > 32 * 1024 * 1024:
+        raise FormatError("GBA image exceeds the standard 32 MiB cartridge window")
+    if (sum(h[0xa0:0xbe]) + 0x19) & 0xff:
+        raise FormatError("Invalid GBA cartridge header checksum")
+    displacement = reset & 0xffffff
+    if displacement & 0x800000:
+        displacement -= 0x1000000
+    target = 8 + displacement * 4
+    if not 0xc0 <= target <= r.size - 4:
+        raise FormatError("GBA ARM reset branch points outside cartridge program bytes")
+    base = 0x08000000
+    return Image("gba-rom", "arm", "gba", "little", base,
+                 [Segment("ARM reset vector", base, 0, 4, 4, True, "verified header"),
+                  Segment("cartridge program/data", base+0xc0, 0xc0, r.size-0xc0,
+                          r.size-0xc0, False, "unclassified cartridge bytes")],
+                 metadata={"cpu": "ARM7TDMI", "initial_mode": "ARM",
+                           "reset_target": base+target, "bits": 32,
+                           "title": h[0xa0:0xac].decode("ascii", "replace").rstrip("\0 "),
+                           "game_code": h[0xac:0xb0].decode("ascii", "replace")},
+                 warnings=["Only the ARM reset vector is verified executable. Recover ARM/Thumb regions and RAM-loaded code before static translation."])
+
+
 def probe(path):
     r=Reader(Path(path))
     try:
         h=r.read(0,min(0x440,r.size))
         if h.startswith(b"\x7fELF"): return _elf(r)
         if h.startswith(b"MZ"): return _pe(r)
+        if len(h)>=0xc0:
+            gba=_gba(r,h)
+            if gba is not None: return gba
         orders={b"\x80\x37\x12\x40":"z64",b"\x37\x80\x40\x12":"v64",b"\x40\x12\x37\x80":"n64"}
         if h[:4] in orders:
             if r.size<0x1000 or r.size%4: raise FormatError("Truncated or unaligned N64 ROM")
@@ -244,8 +302,16 @@ def probe(path):
                 [Segment("boot-load candidate",entry,0x1000,min(r.size-0x1000,0x100000),min(r.size-0x1000,0x100000),True,"unverified boot mapping")],
                 metadata={"byte_order":order,"title":h[0x20:0x34].decode("ascii","replace").strip(),"cartridge_id":h[0x3b:0x3f].decode("ascii","replace")},
                 warnings=["The ROM header does not prove code/function boundaries or the complete boot memory map. Overlays and compressed code need recovery."])
+        if len(h)>=0x200:
+            console=h[0x100:0x110].rstrip(b" \0").upper()
+            if console==b"SEGA" or console.startswith((b"SEGA GENESIS",b"SEGA MEGA DRIVE",b"SEGA MEGADRIVE",b"SEGA SSF")):
+                return _genesis(r,h)
         if len(h)>=0x440 and h[0x1c:0x20]==b"\xc2\x33\x9f\x3d": return _disc(r)
         if h.startswith(b"RVZ\x01"): return Image("rvz","powerpc32","gamecube/wii","big",warnings=["Decompress the container with nodtool or DolphinTool before code recovery."])
+        if h.startswith(sevenzip.MAGIC):
+            assets, hints = sevenzip.inventory(path)
+            return Image("7z","unknown","archive","unknown",assets=assets,
+                warnings=hints+["Choose a ROM or executable member; archive contents are not executed."])
         if h.startswith(b"PK\x03\x04"):
             with zipfile.ZipFile(path) as z:
                 members=z.infolist()
@@ -255,12 +321,18 @@ def probe(path):
         if len(h)>=0x100:
             try: return _dol(r)
             except FormatError: pass
+        from .snes import probe_snes
+        snes = probe_snes(r)
+        if snes is not None: return snes
         return Image("unknown","unknown","unknown","unknown",warnings=["No supported executable header was detected. Raw arcade dumps need a CPU, load map, and bank/ROM layout."])
     finally: r.close()
 
 
 def extract_member(archive, member, output):
     safe_member(member)
+    with Path(archive).open("rb") as stream:
+        if stream.read(len(sevenzip.MAGIC)) == sevenzip.MAGIC:
+            return sevenzip.extract(archive, member, output, safe_member)
     with zipfile.ZipFile(archive) as z:
         info=z.getinfo(member)
         if stat.S_ISLNK(info.external_attr>>16) or info.is_dir(): raise FormatError("Select a regular archive file")

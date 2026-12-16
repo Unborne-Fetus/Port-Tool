@@ -12,6 +12,8 @@ from .arcade import assemble_z80
 from .z80 import inspect_z80
 from .z80c import emit_z80
 from .z80board import emit_z80_board
+from .snes import normalize_proven_mirrors
+from .genesis import recover_genesis
 
 
 def _word_table(value):
@@ -41,6 +43,8 @@ def main(argv=None):
     p=commands.add_parser("review-import");p.add_argument("project_id");p.add_argument("packet",type=Path)
     p=commands.add_parser("reviews");p.add_argument("project_id")
     p=commands.add_parser("extract");p.add_argument("archive",type=Path);p.add_argument("member");p.add_argument("output",type=Path)
+    p=commands.add_parser("recover-genesis");p.add_argument("input",type=Path);p.add_argument("output",type=Path);p.add_argument("--compiler",type=Path,required=True);p.add_argument("--profile",type=Path,required=True);p.add_argument("--sha256",required=True)
+    p=commands.add_parser("normalize-snes-mirrors");p.add_argument("input",type=Path);p.add_argument("output",type=Path)
     p=commands.add_parser("assemble-z80");p.add_argument("archive",type=Path);p.add_argument("layout",type=Path);p.add_argument("output",type=Path)
     p=commands.add_parser("inspect-z80");p.add_argument("directory",type=Path);p.add_argument("cpu");p.add_argument("--entry",type=lambda value:int(value,0),action="append",required=True);p.add_argument("--index-halves",action="store_true");p.add_argument("--word-table",type=_word_table,action="append");p.add_argument("--halt-resume",type=lambda value:int(value,0),action="append")
     p=commands.add_parser("emit-z80-startup");p.add_argument("directory",type=Path);p.add_argument("cpu");p.add_argument("output",type=Path);p.add_argument("--entry",type=lambda value:int(value,0),action="append",required=True);p.add_argument("--index-halves",action="store_true");p.add_argument("--word-table",type=_word_table,action="append");p.add_argument("--halt-resume",type=lambda value:int(value,0),action="append")
@@ -50,6 +54,8 @@ def main(argv=None):
     try:
         if args.command=="capabilities":result=capabilities()
         elif args.command=="extract":result={"output":str(extract_member(args.archive,args.member,args.output))}
+        elif args.command=="recover-genesis":result=recover_genesis(args.input,args.sha256,args.compiler,args.profile,args.output,log)
+        elif args.command=="normalize-snes-mirrors":result=normalize_proven_mirrors(args.input,args.output)
         elif args.command=="assemble-z80":result=assemble_z80(args.archive,args.layout,args.output)
         elif args.command=="inspect-z80":result=inspect_z80(args.directory,args.cpu,args.entry,index_halves=args.index_halves,word_tables=args.word_table,halt_resumes=args.halt_resume)
         elif args.command=="emit-z80-board":result=emit_z80_board(args.directory,args.recipe,args.output)

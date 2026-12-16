@@ -12,12 +12,14 @@ SCHEMA="porttool.report/1"
 
 def capabilities():
     return {"version":__version__,"game_profiles_required":False,"cpu_interpreter":False,
-        "analysis_formats":["N64 ROM (z64/v64/n64)","GameCube disc","DOL","ELF32/64","PE32/64","ZIP inventory","RVZ identification"],
-        "architectures":["MIPS","PowerPC","x86","x86-64","ARM","AArch64","RISC-V"],
-        "local_imports":["ZIP chips to reviewed Z80 address maps (assemble-z80 and inspect-z80)"],
+        "analysis_formats":["N64 ROM (z64/v64/n64)","GameCube disc","DOL","ELF32/64","PE32/64","ZIP inventory","7-Zip inventory with optional archive dependency","RVZ identification","GBA cartridge","SNES reset-vector analysis","Genesis/Mega Drive raw cartridges"],
+        "architectures":["MIPS","PowerPC","x86","x86-64","ARM","AArch64","RISC-V","65C816 reset-vector inspection","Motorola 68000"],
+        "local_imports":["ZIP chips to reviewed Z80 address maps (assemble-z80 and inspect-z80)",
+                         "Reviewed mapper-0 ZIP chips to static native or web game-only builds"],
         "recovery_backends":[{"id":"dolrecomp","input":"DOL / GameCube disc","status":"available with bundled compiler"},
                              {"id":"n64recomp","input":"N64 ROM with reviewed symbol map / MIPS ELF with symbols","status":"available with bundled compiler"}],
-        "experimental":["Z80 static C subset (emit-z80-startup and emit-z80-board); bring a reviewed host adapter"],
+        "experimental":["Reviewed Genesis 68000 recovery (recover-genesis); audio CPU and host are separate",
+                        "Z80 static C subset (emit-z80-startup and emit-z80-board); bring a reviewed host adapter"],
         "build_targets":["native CMake project","web CMake project via Emscripten","recovered PowerPC CPU library"],
         "limitations":["Architecture detection and source generation do not establish gameplay compatibility.","Graphics, sound, input, storage, boot behavior and dynamic code need a working runtime adapter.","New architectures can add backends without adding a title whitelist."]}
 
@@ -28,8 +30,10 @@ def disassemble(path, image, limit=256*1024):
     except ImportError:
         result["warning"]="Install the pinned Capstone dependency for instruction analysis. Header analysis remains available."
         return result
+    from capstone import m68k
     arch=image.architecture; endian=cs.CS_MODE_BIG_ENDIAN if image.endian=="big" else cs.CS_MODE_LITTLE_ENDIAN
     modes={"powerpc32":(cs.CS_ARCH_PPC,cs.CS_MODE_32|endian),"powerpc64":(cs.CS_ARCH_PPC,cs.CS_MODE_64|endian),
+           "m68k":(cs.CS_ARCH_M68K,cs.CS_MODE_M68K_000|endian),
            "mips":(cs.CS_ARCH_MIPS,cs.CS_MODE_MIPS64|endian),"mips64":(cs.CS_ARCH_MIPS,cs.CS_MODE_MIPS64|endian),
            "x86":(cs.CS_ARCH_X86,cs.CS_MODE_32),"x86_64":(cs.CS_ARCH_X86,cs.CS_MODE_64),
            "arm":(cs.CS_ARCH_ARM,(cs.CS_MODE_THUMB if (image.entry or 0)&1 else cs.CS_MODE_ARM)|endian),
@@ -48,15 +52,25 @@ def disassemble(path, image, limit=256*1024):
         for instruction in decoder.disasm(data,segment.address):
             if instruction.id==0: continue
             result["instructions"]+=1
-            if instruction.mnemonic in ("blr","ret","retq","eret") or instruction.mnemonic=="jr" and instruction.op_str in ("$ra","ra"):
+            if instruction.mnemonic in ("blr","ret","retq","eret","rts","rte","rtr") or instruction.mnemonic=="jr" and instruction.op_str in ("$ra","ra"):
                 continue
-            call=instruction.mnemonic in ("bl","bla","bctrl","jal","jalr","bal","call","callq")
+            call=instruction.mnemonic in ("bl","bla","bctrl","jal","jalr","bal","call","callq","jsr") or (arch=="m68k" and instruction.mnemonic.startswith("bsr"))
             try: transfer=call or instruction.group(cs.CS_GRP_JUMP)
             except cs.CsError: transfer=call
             if not transfer: continue
             immediates=[]
             try:
-                immediates=[o.imm for o in instruction.operands if o.type==cs.CS_OP_IMM]
+                if arch=="m68k":
+                    for o in instruction.operands:
+                        if o.type==m68k.M68K_OP_BR_DISP:
+                            immediates.append((instruction.address+2+o.br_disp.disp)&0xffffff)
+                        elif o.type==m68k.M68K_OP_MEM and o.address_mode in (m68k.M68K_AM_ABSOLUTE_DATA_SHORT,m68k.M68K_AM_ABSOLUTE_DATA_LONG):
+                            value=o.imm
+                            if o.address_mode==m68k.M68K_AM_ABSOLUTE_DATA_SHORT and value&0x8000:
+                                value|=0xff0000
+                            immediates.append(value&0xffffff)
+                else:
+                    immediates=[o.imm for o in instruction.operands if o.type==cs.CS_OP_IMM]
             except cs.CsError: pass
             if immediates:
                 target=immediates[-1]
@@ -79,11 +93,18 @@ def analyze(path, name=None, limit=256*1024, log=lambda _:None):
     image=probe(path);log("Hashing the source file")
     digest=sha256(path);log(f"Detected {image.format} / {image.architecture}")
     code=disassemble(path,image,limit)
+    if image.format=="gba-rom" and code["decoder"]!="unavailable":
+        from .gba import reset_graph
+        code["static_reset"]=reset_graph(path,image)
     recoverable=image.format in ("dol","gamecube-disc","n64-rom") or image.format.startswith("elf") and image.architecture=="mips"
     blockers=[{"id":"runtime-adapter","title":"Connect the console or operating-system runtime","detail":"CPU translation alone does not supply graphics, sound, input, storage or correct boot behavior.","status":"open","severity":"blocking"},
               {"id":"execution-coverage","title":"Verify executable coverage and indirect targets","detail":"Review overlays, compressed code, dynamically installed handlers and indirect calls. Instruction samples do not establish complete coverage.","status":"open","severity":"blocking"},
               {"id":"gameplay-validation","title":"Verify real gameplay on each target","detail":"Record launch, controls, audio, saving and a representative level. A successful compile is not a gameplay result.","status":"open","severity":"blocking"}]
     if image.format=="n64-rom": blockers.insert(0,{"id":"function-map","title":"Recover and review MIPS function boundaries","detail":"N64Recomp needs a symbol/function map or a suitable symbol-bearing ELF. The cartridge header is insufficient.","status":"open","severity":"blocking"})
+    if image.format=="genesis-rom":
+        blockers.insert(0,{"id":"genesis-profile","title":"Review a Genesis 68000 recovery profile",
+            "detail":"A native build needs reviewed 68000 targets, separate Z80 audio-program coverage, and a strict static host adapter.",
+            "status":"open","severity":"blocking"})
     if not recoverable: blockers.insert(0,{"id":"recovery-backend","title":"Provide an executable recovery backend or extracted executable","detail":"This input can be inventoried, but this release has no automatic C recovery backend for this container/architecture combination.","status":"open","severity":"blocking"})
     if not image.segments: blockers.insert(0,{"id":"executable-layout","title":"Extract executable code and determine the load map","detail":"The outer container does not yet identify executable load sections.","status":"open","severity":"blocking"})
     return {"schema":SCHEMA,"tool_version":__version__,"id":digest[:24],"name":name or image.metadata.get("title") or path.stem,

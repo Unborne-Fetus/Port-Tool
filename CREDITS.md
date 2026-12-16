@@ -12,7 +12,7 @@ The Windows package aggregates these independent tools and libraries:
   `02e27aca1c408cfcb2a4079a3a5b5ab3ae39d340`, GPL-3.0-or-later.
   The original compiler is invoked as a separate process. Its CPU support files
   and GPL notice accompany generated PowerPC CPU library projects.
-- [N64Recomp](https://github.com/N64Recomp/N64Recomp), commit
+- [N64Recomp and RSPRecomp](https://github.com/N64Recomp/N64Recomp), commit
   `598ce2080004a5672d604dceadbda436045307b7`, MIT.
   Its dependencies include Rabbitizer, ELFIO, fmt, and toml++ with their upstream
   notices. The pinned repositories and submodules contain their corresponding
@@ -25,3 +25,7 @@ Build tool source pins and downloaded binary hashes are recorded in the
 generated `toolchains/manifest.json`. This file and the compiler licenses are
 bundled with the portable application. No interpreter for a console CPU is
 bundled by Port Tool.
+
+The optional mapper-0 build adapter invokes a separately supplied, locally
+reviewed [nathsou/smb](https://github.com/nathsou/smb) compiler and runtime
+(Apache-2.0). Those tools and original game data are not bundled.
