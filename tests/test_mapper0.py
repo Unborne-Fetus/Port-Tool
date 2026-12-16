@@ -60,7 +60,7 @@ class Mapper0Test(unittest.TestCase):
                            "runtime":{"source_dir":self.temp.name,"mapper0":{"profile":self.profile}}})
 
         def compile_local(archive, profile, runtime, target_path, target, log, **kwargs):
-            self.assertEqual(archive,self.zip)
+            self.assertTrue(archive.samefile(self.zip))
             self.assertEqual(profile,self.profile)
             self.assertEqual(target,"web")
             self.assertEqual(kwargs["node"],str(Path(sys.executable).resolve()))
