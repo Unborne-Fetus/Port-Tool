@@ -23,9 +23,33 @@ static inline uint8_t porttool_z80_szp(uint8_t v) {
     p = p ^ (p >> 1);
     return (v & 0xa8) | (v == 0 ? 0x40 : 0) | ((p & 1) ? 0 : 4);
 }
+static inline uint8_t porttool_z80_incdec(PortToolZ80 *s, uint8_t old, unsigned dec) {
+    uint8_t v = (uint8_t)(dec ? old - 1 : old + 1);
+    s->f = (s->f & 1) | (v & 0xa8) | (v == 0 ? 0x40 : 0) |
+           ((old & 15) == (dec ? 0 : 15) ? 0x10 : 0) |
+           (old == (dec ? 0x80 : 0x7f) ? 4 : 0) | (dec ? 2 : 0);
+    return v;
+}
+static inline void porttool_z80_add(PortToolZ80 *s, uint8_t n, unsigned with_carry) {
+    unsigned a = s->a, carry = with_carry && (s->f & 1);
+    unsigned total = a + n + carry;
+    uint8_t v = (uint8_t)total;
+    s->f = (v & 0xa8) | (v == 0 ? 0x40 : 0) | ((a ^ n ^ v) & 0x10) |
+           ((~(a ^ n) & (a ^ v) & 0x80) ? 4 : 0) | (total > 255 ? 1 : 0);
+    s->a = v;
+}
+static inline void porttool_z80_subtract(PortToolZ80 *s, uint8_t n, unsigned with_carry, unsigned only_compare) {
+    unsigned a = s->a, carry = with_carry && (s->f & 1);
+    uint8_t v = (uint8_t)(a - n - carry);
+    s->f = (v & 0x80) | ((only_compare ? n : v) & 0x28) | (v == 0 ? 0x40 : 0) |
+           ((a ^ n ^ v) & 0x10) | (((a ^ n) & (a ^ v) & 0x80) ? 4 : 0) |
+           2 | (a < n + carry ? 1 : 0);
+    if (!only_compare) s->a = v;
+}
 int porttool_z80_run(PortToolZ80 *s, unsigned budget, void *bus,
                      PortToolZ80Read read8, PortToolZ80Write write8) {
     (void)read8; (void)write8; (void)bus; (void)porttool_z80_szp;
+    (void)porttool_z80_incdec; (void)porttool_z80_add; (void)porttool_z80_subtract;
     for (;;) {
         if (budget == 0) return PORTTOOL_Z80_BUDGET;
         --budget;
@@ -80,6 +104,27 @@ def _body(pc, data):
         if source == "-":
             return commit(f"s->{dest} = read8(bus, (s->h << 8) | s->l);", 7)
         return commit(f"s->{dest} = s->{source};", 4)
+    if op < 0x40 and op & 7 in (4, 5):
+        reg = registers[op >> 3]
+        dec = op & 1
+        if reg == "-":
+            addr = "(s->h << 8) | s->l"
+            return commit(f"write8(bus, {addr}, porttool_z80_incdec(s, read8(bus, {addr}), {dec}));", 11)
+        return commit(f"s->{reg} = porttool_z80_incdec(s, s->{reg}, {dec});", 4)
+    if (0x80 <= op <= 0x9F or 0xB8 <= op <= 0xBF
+            or op in (0xC6, 0xCE, 0xD6, 0xDE, 0xFE)):
+        if op >= 0xC0:
+            arg, cycles = f"0x{data[1]:02x}", 7
+            mode = {0xC6:0,0xCE:1,0xD6:2,0xDE:3,0xFE:7}[op]
+        else:
+            reg = registers[op & 7]
+            arg, cycles = ("read8(bus, (s->h << 8) | s->l)", 7) if reg == "-" else (f"s->{reg}", 4)
+            mode = (op >> 3) & 7
+        if mode in (0,1):
+            return commit(f"porttool_z80_add(s, {arg}, {mode});", cycles)
+        return commit(f"porttool_z80_subtract(s, {arg}, {int(mode == 3)}, {int(mode == 7)});", cycles)
+    if op == 0xF3:
+        return commit("s->iff = 0;", 4)
     if op in (0xAF, 0xA7, 0xB7):
         logic = {0xAF:"s->a = 0; s->f = 0x44;",
                  0xA7:"s->f = porttool_z80_szp(s->a) | 0x10;",

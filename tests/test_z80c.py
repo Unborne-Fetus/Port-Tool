@@ -57,6 +57,18 @@ int main(void) {
     assert(s.pc==26 && s.h==0x80 && s.l==2 && writes==3 && s.cycles==120);
     assert(ram[0x8000]==0 && ram[0x8001]==0);
     assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_UNSUPPORTED);
+    s.a=0x7f; s.f=0; porttool_z80_add(&s,1,0);
+    assert(s.a==0x80 && s.f==0x94);
+    s.a=0xff; s.f=0; porttool_z80_add(&s,1,0);
+    assert(s.a==0 && s.f==0x51);
+    porttool_z80_add(&s,1,1);
+    assert(s.a==2 && s.f==0);
+    s.a=0x80; porttool_z80_subtract(&s,1,0,0);
+    assert(s.a==0x7f && s.f==0x3e);
+    s.a=0x20; porttool_z80_subtract(&s,0x28,0,1);
+    assert(s.a==0x20 && s.f==0xbb);
+    s.f=1; assert(porttool_z80_incdec(&s,0x7f,0)==0x80 && s.f==0x95);
+    s.f=1; assert(porttool_z80_incdec(&s,0x80,1)==0x7f && s.f==0x3f);
 }
 ''')
             out = root / ("run.exe" if sys.platform == "win32" else "run")
