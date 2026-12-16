@@ -37,6 +37,19 @@ def compile_switch(source, sdk, output, compiler="clang", linker="ld.lld"):
     include = sdk / "devkitA64/aarch64-none-elf/include"
     lib = sdk / "devkitA64/aarch64-none-elf/lib/pic"
     gcc = sdk / "devkitA64/lib/gcc/aarch64-none-elf/15.2.0/pic"
+    # GNU ld accepts libnx's software-TLS layout without a PT_TLS header. LLD
+    # requires that metadata even though the NRO loader does not consume it.
+    script = (sdk / "libnx/switch.ld").read_text()
+    script = script.replace("dyn    PT_DYNAMIC;", "dyn    PT_DYNAMIC;\n\ttls PT_TLS FLAGS(4);")
+    for section, following in ((".tdata", "PROVIDE_HIDDEN( __tdata_lma"), (".tbss", ".bss")):
+        start = script.index("\n\t" + section + " :")
+        stop = script.index(following, start)
+        part = script[start:stop]
+        if part.count("} :data") != 1:
+            raise ValueError("Pinned libnx TLS linker layout changed")
+        script = script[:start] + part.replace("} :data", "} :data :tls") + script[stop:]
+    linker_script = output / "switch-clang.ld"
+    linker_script.write_text(script)
     objects = []
     for path in sorted((source / "source").glob("*.c")):
         obj = output / (path.stem + ".o")
@@ -44,14 +57,14 @@ def compile_switch(source, sdk, output, compiler="clang", linker="ld.lld"):
         subprocess.run(command, check=True)
         objects.append(obj)
     elf = output / "homebrew.elf"
-    linker_command = [shutil.which(linker) or linker]
+    linker_command = [shutil.which(linker) or linker, "-flavor", "gnu"]
     if not shutil.which(linker):
         # Windows SDKs commonly install the universal LLD under its COFF name.
         universal = shutil.which("lld") or shutil.which("lld-link")
         if not universal:
             raise ValueError("Install full LLVM with the LLD ELF linker")
         linker_command = [universal, "-flavor", "gnu"]
-    command = [*linker_command, "-m", "aarch64elf", "-pie", "--no-dynamic-linker", "--gc-sections", "--no-undefined", "-z", "text", "--build-id=sha1", "-u", "_start", "-u", "main", "-T", str(sdk / "libnx/switch.ld"), str(gcc / "crti.o"), str(gcc / "crtbegin.o"), *map(str, objects), "--start-group", str(sdk / "libnx/lib/libnx.a"), str(lib / "libc.a"), str(lib / "libm.a"), str(lib / "libsysbase.a"), str(gcc / "libgcc.a"), "--end-group", str(gcc / "crtend.o"), str(gcc / "crtn.o"), "-o", str(elf)]
+    command = [*linker_command, "-m", "aarch64elf", "-pie", "--no-dynamic-linker", "--gc-sections", "--no-undefined", "-z", "text", "--build-id=sha1", "-u", "_start", "-u", "main", "-T", str(linker_script), str(gcc / "crti.o"), str(gcc / "crtbegin.o"), *map(str, objects), "--start-group", str(sdk / "libnx/lib/libnx.a"), str(lib / "libc.a"), str(lib / "libm.a"), str(lib / "libsysbase.a"), str(gcc / "libgcc.a"), "--end-group", str(gcc / "crtend.o"), str(gcc / "crtn.o"), "-o", str(elf)]
     subprocess.run(command, check=True)
     nro = output / "homebrew.nro"
     pack_nro(elf, nro)
