@@ -254,7 +254,8 @@ Use `{"schema":"porttool.arcade-z80-board/1","cpus":[...]}`. Each CPU lists
 `cpu`, `image_sha256` from the reviewed mapping receipt, `entries` as
 16-bit integer addresses, `index_halves` as a boolean, and `word_tables`
 as `[[address,count],...]` (or `[]`). The output contains one namespaced
-C translation unit per CPU, the shared `z80-board.h` host ABI, and a
+C translation unit per CPU with bounded 256-byte dispatch pages, the shared
+`z80-board.h` host ABI, and a
 deterministic receipt of input hashes, generated hashes and unsupported
 addresses. The host adapter must still supply memory, peripherals and
 scheduling; C emission alone does not certify a playable build. The

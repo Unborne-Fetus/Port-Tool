@@ -15,7 +15,9 @@ from porttool.z80board import emit_z80_board
 
 class Z80BoardTests(unittest.TestCase):
     def mapped_board(self, root):
-        programs = {"main-cpu": bytes.fromhex("3e19 320090 76"), "sound": bytes.fromhex("3a0090 c602 76")}
+        programs = {"main-cpu": bytes.fromhex("310090 3e19 320090 fb 76 3e42 76")
+                    +bytes(0x66-13)+bytes.fromhex("ed45"),
+                    "sound": bytes.fromhex("c30001")+bytes(0x100-3)+bytes.fromhex("3a0090 c602 76")}
         chip_list = []
         with ZipFile(root / "set.zip", "w") as z:
             for name, data in programs.items():
@@ -25,7 +27,9 @@ class Z80BoardTests(unittest.TestCase):
         (root / "layout.json").write_text(json.dumps(dict(schema="porttool.arcade-z80-layout/1", chips=chip_list)))
         receipt = assemble_z80(root / "set.zip", root / "layout.json", root / "maps")
         return {"schema": "porttool.arcade-z80-board/1", "cpus": [
-            dict(cpu=cpu["cpu"], image_sha256=cpu["sha256"], entries=[0], index_halves=False, word_tables=[])
+            dict(cpu=cpu["cpu"], image_sha256=cpu["sha256"],
+                 entries=[0,0x66] if cpu["cpu"]=="main-cpu" else [0], index_halves=False, word_tables=[],
+                 **({"halt_resumes":[9]} if cpu["cpu"]=="main-cpu" else {}))
             for cpu in reversed(receipt["cpus"])
         ]}
 
@@ -65,19 +69,27 @@ class Z80BoardTests(unittest.TestCase):
             (generated / "host.c").write_text('''
 #include "z80-board.h"
 #include <assert.h>
-static uint8_t data;
+static uint8_t data,stack[2];
 static uint8_t read8(void *host, uint16_t addr) {
+    if(addr>=0x8ffe && addr<0x9000)return stack[addr-0x8ffe];
     assert(addr==0x9000); return *(uint8_t *)host;
 }
 static void write8(void *host, uint16_t addr, uint8_t v) {
+    if(addr>=0x8ffe && addr<0x9000){stack[addr-0x8ffe]=v;return;}
     assert(addr==0x9000); *(uint8_t *)host=v;
 }
 int main(void) {
     PortToolZ80 main_cpu={0}, sound_cpu={0};
-    assert(porttool_board_main_cpu_run(&main_cpu, 3, &data, read8, write8)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
+    assert(porttool_board_main_cpu_run(&main_cpu, 5, &data, read8, write8)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
     assert(data==0x19 && main_cpu.a==0x19 && sound_cpu.a==0);
-    assert(porttool_board_sound_run(&sound_cpu, 3, &data, read8, write8)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
+    assert(porttool_board_sound_run(&sound_cpu, 4, &data, read8, write8)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
     assert(main_cpu.a==0x19 && sound_cpu.a==0x1b);
+    assert(main_cpu.halted && main_cpu.pc==10 && main_cpu.ei_delay==0);
+    assert(porttool_board_main_cpu_interrupt(&main_cpu,1,&data,write8)==1);
+    assert(porttool_board_main_cpu_run(&main_cpu,3,&data,read8,write8)==PORTTOOL_Z80_HALT_NEEDS_INTERRUPT);
+    assert(main_cpu.a==0x42 && main_cpu.sp==0x9000 && sound_cpu.a==0x1b);
+    sound_cpu.halted=0;sound_cpu.pc=0x1f0;
+    assert(porttool_board_sound_run(&sound_cpu,1,&data,read8,write8)==PORTTOOL_Z80_UNSUPPORTED);
     return 0;
 }
 ''')

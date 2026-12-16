@@ -490,6 +490,50 @@ def _q_mask(instruction):
     return 0x28
 
 
+_RUN_HEADER = """int {name}(PortToolZ80 *s, unsigned budget, void *bus,
+                   PortToolZ80Read read8, PortToolZ80Write write8) {{
+    (void)read8; (void)write8; (void)bus; (void)porttool_z80_szp;
+    (void)porttool_z80_incdec; (void)porttool_z80_add; (void)porttool_z80_subtract;
+    (void)porttool_z80_swap; (void)porttool_z80_push; (void)porttool_z80_pop;
+    (void)porttool_z80_logic; (void)porttool_z80_rotate_a; (void)porttool_z80_hl_alu;
+    (void)porttool_z80_copy_byte; (void)porttool_z80_cb_rotate; (void)porttool_z80_cb_test;
+    (void)porttool_z80_daa; (void)porttool_z80_nibbles;
+    for (;;) {{
+        if (s->halted) return PORTTOOL_Z80_HALT_NEEDS_INTERRUPT;
+        if (budget == 0) return PORTTOOL_Z80_BUDGET;
+        --budget;
+"""
+
+
+_BOARD_PAGE_BYTES = 256
+
+
+def _paged_board_source(prefix, cases):
+    # Each board CPU still executes per-address C. Limiting native/Wasm
+    # function size keeps tiered compilers from optimizing one giant block.
+    pages={}
+    for pc, code in cases:
+        pages.setdefault(pc//_BOARD_PAGE_BYTES,[]).append(code)
+    base=_ABI_BODY.split("int porttool_z80_run(",1)[0]
+    base=base.replace("int porttool_z80_interrupt(",f"int {prefix}_interrupt(")
+    lines=['#include "z80-board.h"\n',base,
+           "#if defined(_MSC_VER)\n#define PORTTOOL_NOINLINE __declspec(noinline)\n"
+           "#elif defined(__GNUC__)\n#define PORTTOOL_NOINLINE __attribute__((noinline))\n"
+           "#else\n#define PORTTOOL_NOINLINE\n#endif\n"]
+    for page, source in pages.items():
+        lines.append(f"static PORTTOOL_NOINLINE int porttool_page_{page:02x}(PortToolZ80 *s, void *bus, "
+                     "PortToolZ80Read read8, PortToolZ80Write write8) {\n"
+                     "    (void)bus; (void)read8; (void)write8;\n    switch (s->pc) {\n")
+        lines.extend(source)
+        lines.append("    default: return PORTTOOL_Z80_UNSUPPORTED;\n    }\n    return 0;\n}\n")
+    lines.append(_RUN_HEADER.format(name=prefix+"_run"))
+    lines.append("        int result;\n        switch (s->pc >> 8) {\n")
+    for page in pages:
+        lines.append(f"        case 0x{page:02x}: result=porttool_page_{page:02x}(s,bus,read8,write8); break;\n")
+    lines.append("        default: return PORTTOOL_Z80_UNSUPPORTED;\n        }\n"
+                 "        if (result) return result;\n        if (s->ei_delay) --s->ei_delay;\n    }\n}\n")
+    return lines
+
 def emit_z80(directory: Path, cpu: str, entries: list[int], output: Path,
              *, index_halves: bool = False, word_tables: list[tuple[int,int]] | None = None,
              halt_resumes: list[int] | None = None,
@@ -502,12 +546,7 @@ def emit_z80(directory: Path, cpu: str, entries: list[int], output: Path,
         raise ValueError("Verified CPU image changed during C emission")
     if expected_sha256 is not None and flow["image_sha256"] != expected_sha256:
         raise ValueError(f"CPU {cpu} does not match the board recipe revision")
-    if board_prefix is None:
-        lines = [_ABI_TYPES + _ABI_BODY]
-    else:
-        source = _ABI_BODY.replace("int porttool_z80_run(", f"int {board_prefix}_run(")
-        source = source.replace("int porttool_z80_interrupt(", f"int {board_prefix}_interrupt(")
-        lines = ['#include "z80-board.h"\n' + source]
+    cases = []
     stops = []
     translated = 0
     for node in flow["instructions"]:
@@ -519,15 +558,20 @@ def emit_z80(directory: Path, cpu: str, entries: list[int], output: Path,
         else:
             if " break;" in code:
                 code=code.replace(" break;",f" s->q_mask = 0x{_q_mask(instruction):02x}; break;")
-            lines.append(f"        case 0x{pc:04x}: {code}\n")
+            cases.append((pc,f"        case 0x{pc:04x}: {code}\n"))
             translated += 1
     if not translated:
         raise ValueError("None of the reachable instructions match the reviewed Z80 startup subset")
-    lines.append("        default: return PORTTOOL_Z80_UNSUPPORTED;\n        }\n"
-                 "        if (s->ei_delay) --s->ei_delay;\n    }\n}\n")
+    if board_prefix is None:
+        lines = [_ABI_TYPES + _ABI_BODY, *(source for _,source in cases),
+                 "        default: return PORTTOOL_Z80_UNSUPPORTED;\n        }\n"
+                 "        if (s->ei_delay) --s->ei_delay;\n    }\n}\n"]
+    else:
+        lines = _paged_board_source(board_prefix,cases)
     with output.open("x", encoding="utf-8", newline="\n") as f:
         f.write("".join(lines))
     return {"schema":"porttool.arcade-z80-startup-c/1", "cpu":cpu,
             "source_sha256":flow["image_sha256"], "index_halves":index_halves,"translated_sites":translated,
+            "dispatch_page_bytes":_BOARD_PAGE_BYTES if board_prefix else None,
             "reviewed_tables":flow["reviewed_tables"], "reviewed_halt_resumes":flow["reviewed_halt_resumes"], "unsupported_sites":stops, "unresolved_flow":flow["unresolved"],
             "complete":False, "compiled":False, "gameplay_verified":False}
