@@ -43,11 +43,21 @@ class Translator:
                 raise ValueError(f"Overlapping instruction or operand target at {addr:#x}")
             self.owned[a] = addr
 
-    def delay(self, addr, nop, n):
-        if self.read(addr, n) != nop or addr in self.blocks or addr in self.slots:
-            raise ValueError(f"Only unshared NOP delay slots are supported at {addr:#x}")
+    def delay(self, addr, *, load=False):
+        # Inline the slot, never make it a dispatch target. A PS1 load still
+        # requires an explicit NOP until pending register writes are modeled.
+        mips = self.arch == 'mips'
+        width = 4 if mips else 2
+        word = self.read(addr, width)
+        if addr in self.blocks or addr in self.slots:
+            raise ValueError(f"Shared delay slot at {addr:#x}")
         self.slots.add(addr)
-        self.own(addr, n)
+        self.own(addr, width)
+        if load and word:
+            raise ValueError(f"Expected NOP after MIPS load at {addr:#x}")
+        body, _ = (self.mips if mips else self.sh)(addr, slot=True)
+        return ('if(!budget--)return fail(s,"Delay slot budget exhausted");'
+                + body + 'if(s->failed)return 0;')
 
     def arm(self, pc):
         w = self.read(pc, 4)
@@ -146,28 +156,29 @@ class Translator:
         following = self.edge(nxt)
         return (body if cond == 14 else f"if({conditions[cond]}){{{body}}}") + following, 4
 
-    def mips(self, pc):
+    def mips(self, pc, *, slot=False):
         w = self.read(pc, 4)
         op, rs, rt, rd, sh, fn = w>>26, (w>>21)&31, (w>>16)&31, (w>>11)&31, (w>>6)&31, w&63
         imm, simm = w&65535, signed(w&65535, 16)
         a, b, nxt = f"r[{rs}]", f"r[{rt}]", pc+4
         body = ""
+        if slot and (w == 0x03e00008 or op in (2,3,4,5,6,7,32,33,35,36,37)):
+            raise ValueError(f"Control transfer or load in MIPS delay slot at {pc:#x}")
         if w == 0x03e00008:
-            self.delay(nxt, 0, 4)
-            return "if(r[31]==0xffffffffu)return !s->failed;pc=r[31];goto dispatch;", 4
+            return "pc=r[31];" + self.delay(nxt) + "if(pc==0xffffffffu)return !s->failed;goto dispatch;", 4
         if op in (2, 3, 4, 5, 6, 7):
-            self.delay(nxt, 0, 4)
+            delay = self.delay(nxt)
             nxt += 4
             target = ((pc+4)&0xf0000000)|((w&0x3ffffff)<<2) if op in (2,3) else pc+4+4*simm
             if op == 3:
-                body = f"r[31]={nxt}u;" + (f"service(s,{self.services[target]});" if target in self.services else self.edge(target))
+                body = f"r[31]={nxt}u;" + delay + (f"service(s,{self.services[target]});" if target in self.services else self.edge(target))
             elif op == 2:
-                return self.edge(target), 4
+                return delay + self.edge(target), 4
             else:
                 if op in (6,7) and rt:
                     raise ValueError("Invalid MIPS branch encoding")
                 cond = {4:f"{a}=={b}",5:f"{a}!={b}",6:f"(int32_t){a}<=0",7:f"(int32_t){a}>0"}[op]
-                body = f"if({cond}){{{self.edge(target)}}}"
+                body = f"taken=({cond});" + delay + f"if(taken){{{self.edge(target)}}}"
         elif op in (9, 12, 13, 14, 15, 10, 11):
             if op == 15 and rs:
                 raise ValueError("Invalid MIPS LUI")
@@ -183,7 +194,7 @@ class Translator:
                 if op in (32,33): expr = f"sext({expr},{width*8})"
                 body = f"v={expr};" + (f"r[{rt}]=v;" if rt else "")
                 # The callback ABI requires a NOP after every load, also on PSP/EE.
-                self.delay(nxt, 0, 4)
+                body += self.delay(nxt, load=True)
                 nxt += 4
         elif op == 0 and fn in (0,2,3,0x21,0x23,0x24,0x25,0x26,0x27,0x2a,0x2b):
             if fn in (0,2,3):
@@ -197,22 +208,29 @@ class Translator:
             raise ValueError(f"Unsupported MIPS instruction {w:#x} at {pc:#x}")
         # Calls may save/restore RA using ordinary instructions. JR RA still
         # dispatches only to statically compiled continuations or the sentinel.
-        return body + self.edge(nxt), 4
+        return body if slot else body + self.edge(nxt), 4
 
-    def sh(self, pc):
+    def sh(self, pc, *, slot=False):
         w = self.read(pc, 2)
         n,m = (w>>8)&15,(w>>4)&15
         nxt = pc+2
+        if slot and (w == 0x000b or w>>12 in (0xa,0xb,0x9,0xd)
+                     or w>>8 in (0x89,0x8b,0x8d,0x8f)):
+            raise ValueError(f"Control transfer or PC-relative SH delay slot at {pc:#x}")
         if w == 0x000b:
-            self.delay(nxt, 0x0009, 2)
-            return "if(s->pr==0xffffffffu)return !s->failed;pc=s->pr;goto dispatch;", 2
+            return "pc=s->pr;" + self.delay(nxt) + "if(pc==0xffffffffu)return !s->failed;goto dispatch;", 2
         if w>>12 in (0xa,0xb):
-            self.delay(nxt,0x0009,2)
+            delay = self.delay(nxt)
             nxt += 2
             target = pc+4+2*signed(w&4095,12)
             if w>>12 == 0xb:self.edge(nxt)
             body = f"s->pr={nxt}u;" if w>>12 == 0xb else ""
-            return body+self.edge(target), 2
+            return body+delay+self.edge(target), 2
+        if w>>8 in (0x8d,0x8f):  # BT/S and BF/S sample T before the slot.
+            target = pc+4+2*signed(w&255,8)
+            cond = 's->t' if w>>8 == 0x8d else '!s->t'
+            return (f"taken={cond};" + self.delay(nxt) +
+                    f"if(taken){{{self.edge(target)}}}" + self.edge(pc+4)), 2
         if w>>8 in (0x89,0x8b):
             target=pc+4+2*signed(w&255,8)
             return f"if({'s->t' if w>>8==0x89 else '!s->t'}){{{self.edge(target)}}}"+self.edge(nxt), 2
@@ -243,7 +261,7 @@ class Translator:
             body=f"s->t=(r[{n}]>>{31 if w&255==0 else 0})&1;r[{n}]{'<<' if w&255==0 else '>>'}=1;"
         elif w == 0x0009: pass
         else: raise ValueError(f"Unsupported SH instruction {w:#x} at {pc:#x}")
-        return body+self.edge(nxt),2
+        return body if slot else body+self.edge(nxt),2
 
     def m68k(self, pc):
         w=self.read(pc,2);cursor=pc+2;pre=[];post=[]
@@ -422,8 +440,8 @@ class Translator:
             body,n = decoder(pc)
             self.own(pc,n)
             self.blocks[pc] = body
-        lines=[f"static int {name}(Cpu *s,unsigned budget){{", "uint32_t *r=s->r,pc=s->pc,a=0,b=0,v=0,carry=0;",
-               "(void)a;(void)b;(void)v;(void)carry;(void)r;goto dispatch;", "dispatch: if(s->failed)return 0;switch(pc){"]
+        lines=[f"static int {name}(Cpu *s,unsigned budget){{", "uint32_t *r=s->r,pc=s->pc,a=0,b=0,v=0,carry=0,taken=0;",
+               "(void)taken;(void)a;(void)b;(void)v;(void)carry;(void)r;goto dispatch;", "dispatch: if(s->failed)return 0;switch(pc){"]
         lines += [f"case {p}u:goto p{p:x};" for p in sorted(self.blocks)]
         lines += ['default:return fail(s,"Unreviewed callback return/entry");}', *(
             f'p{p:x}:if(!budget--)return fail(s,"Callback instruction budget exhausted");{body}if(s->failed)return 0;'

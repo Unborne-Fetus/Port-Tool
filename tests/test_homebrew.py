@@ -99,7 +99,7 @@ for(let i=0;i<47;i++)step(16);assert.equal(pixel(64),0x00ffff);
             data=bytearray(ds_game());struct.pack_into('<I',data,0x200,0xe7f000f0);p.write_bytes(data)
             with self.assertRaises(ValueError):recover(p,out,hashlib.sha256(data).hexdigest(),{'platform':'nds'})
             self.assertFalse(out.exists())
-        for arch,data,base in [('mips',struct.pack('<III',0x1000ffff,0,0),0),('sh2',bytes.fromhex('a000e000000b0009'),0)]:
+        for arch,data,base in [('mips',struct.pack('<III',0x1000ffff,0,0),0),('sh2',bytes.fromhex('a000d000000b0009'),0)]:
             with self.assertRaises(ValueError):Translator(data,base,arch,[base]).translate()
 
     @unittest.skipUnless(shutil.which('cc') or os.name=='nt','native compiler unavailable')

@@ -120,7 +120,7 @@ def ps1_game():
     rectangle(0,0,240<<16|320);rectangle(0x0000ff,96<<16|64,8<<16|8)
     const(11,0x6000ff00);ins(9,0,9,64);branch('color',5,9,5);const(11,0x6000ffff)
     labels['color']=len(words);ins(43,8,11,0x1810);const(11,96<<16);emit(5<<16|11<<11|0x25|11<<21);ins(43,8,11,0x1810)
-    const(11,8<<16|8);ins(43,8,11,0x1810);emit(0x03e00008,0)
+    const(11,8<<16|8);emit(0x03e00008);ins(43,8,11,0x1810)  # GP0 size in JR slot
     for i,label,op,rs,rt in fixups:words[i]=op<<26|rs<<21|rt<<16|((labels[label]-i-1)&65535)
     header=bytearray(2048);header[:8]=b'PS-X EXE';struct.pack_into('<4I',header,16,0x80010000,0,0x80010000,len(words)*4)
     return bytes(header)+struct.pack('<'+'I'*len(words),*words)
@@ -316,7 +316,7 @@ def sony_game(platform):
         a.const(4,0);a.const(5,0);a.const(6,state+16);a.call('pad');a.load(19,18,18,2)
     a.ins(12,19,8,0x20);a.branch('left',8,ne=not psp);a.const(9,64);a.branch('left',17,9);a.ins(9,17,17,1)
     a.label('left');a.ins(12,19,8,0x80);a.branch('position',8,ne=not psp);a.const(9,16);a.branch('position',17,9);a.ins(9,17,17,-1)
-    a.label('position');a.store(17,18)
+    a.label('position')
     if psp:
         a.const(4,0x04000000+96*2048+64*4);a.const(5,0xff0000ff);a.call('draw')
         a.alu(0,4,0,17,2);a.alu(0x21,4,4,21);a.const(5,0xff00ff00);a.const(9,64);a.branch('color',17,9,ne=True);a.const(5,0xff00ffff)
@@ -352,7 +352,7 @@ def sony_game(platform):
             word(off+4,0);word(off+8,reg);word(off+12,0)
         for addr,value in ((0x1000e000,1),(0x1000a010,0x00140000),(0x1000a020,12),(0x1000a000,0x101)):
             a.const(8,addr);a.const(9,value);a.store(9,8)
-    a.mov(31,16);a.emit(0x03e00008,0)
+    a.mov(31,16);a.emit(0x03e00008);a.store(17,18)  # persist position in JR slot
     if psp:
         a.label('draw');a.const(8,8)
         a.label('row');a.const(9,8)
@@ -375,9 +375,9 @@ class SH:
     def mov(self,r,n):
         if -128<=n<=127:self.emit(0xe000|(r<<8)|(n&255))
         else:self.literal(r,n)
-    def branch(self,label,cond=None,link=False):
+    def branch(self,label,cond=None,link=False,slot=0x0009):
         self.fixups.append((len(self.words),label,cond,link));self.emit(0)
-        if cond is None:self.emit(0x0009)
+        if cond is None:self.emit(slot)
     def write(self,address,value,width=2):self.literal(1,address);self.literal(0,value);self.emit(0x2100|{1:0,2:1,4:2}[width])
     def load(self,reg,address,width=2):self.literal(1,address);self.emit(0x6000|(reg<<8)|0x10|{1:0,2:1,4:2}[width])
     def finish(self):
@@ -445,8 +445,8 @@ def sh_game(platform):
     a.emit(0x3590);a.branch('position',True);a.emit(0x75ff)
     a.label('position');a.literal(1,state);a.emit(0x2151)
     a.literal(1,row+128);a.literal(0,red);a.branch('draw',link=True)
-    a.emit(0x6153,0x4100,0x31bc);a.literal(0,green);a.emit(0x3580);a.branch('color',False);a.literal(0,yellow)
-    a.label('color');a.branch('draw',link=True);a.emit(0x4e2a,0x000b,0x0009)
+    a.emit(0x6153,0x4100);a.literal(0,green);a.emit(0x3580);a.branch('color',False);a.literal(0,yellow)
+    a.label('color');a.branch('draw',link=True,slot=0x31bc);a.emit(0x4e2a,0x000b,0x0009)
     a.label('draw');a.mov(2,8)
     a.label('draw_row');a.mov(3,8)
     a.label('draw_col');a.emit(0x2101,0x7102,0x73ff,0x3340);a.branch('draw_col',False)

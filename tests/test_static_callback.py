@@ -14,6 +14,16 @@ class CallbackSemanticsTests(unittest.TestCase):
     def test_arithmetic_flags_shifts_and_address_register_width(self):
         core=(Path(__file__).parents[1]/'porttool/templates/portable/core.h').read_text()
         cases=[
+            # BEQ samples r1 before ADDIU. JR captures RA before the slot clears it.
+            ('mips',struct.pack('<5I',0x10200002,0x24210001,0x24020007,0x03e00008,0x241f0000),
+             's.r[31]=0xffffffffu;', 's.r[1]==1&&s.r[2]==0&&s.r[31]==0'),
+            ('mips',struct.pack('<5I',0x10200002,0x24210001,0x24020007,0x03e00008,0x241f0000),
+             's.r[31]=0xffffffffu;s.r[1]=1;', 's.r[1]==2&&s.r[2]==7&&s.r[31]==0'),
+            # BT/S takes the old T flag, while CMP/EQ in its slot updates T.
+            ('sh2',bytes.fromhex('8d013010e207000b7101'),
+             's.pr=0xffffffffu;s.t=1;s.r[1]=1;', 's.t==0&&s.r[2]==0&&s.r[1]==2'),
+            ('sh4',bytes.fromhex('018d103007e20b000171'),
+             's.pr=0xffffffffu;', 's.t==1&&s.r[2]==7&&s.r[1]==1'),
             # MOVS R0,R1,RRX preserves bit 0 as carry and shifts old carry in.
             ('arm',struct.pack('<II',0xe1b00061,0xe12fff1e),
              's.r[1]=1;s.c=1;s.r[14]=0xffffffffu;',
@@ -53,7 +63,12 @@ static void h_mpr(Cpu*s,unsigned m,unsigned v){{(void)s;(void)m;(void)v;}}
                 subprocess.run([str(exe)],check=True)
 
     def test_unknown_instructions_decimal_mode_and_operand_targets_reject(self):
-        cases=[('arm',struct.pack('<I',0xe7f000f0)),('mips',struct.pack('<I',0x0000000c)),
+        cases=[('sh2',bytes.fromhex('000ba0000009')),
+               ('sh4',bytes.fromhex('0b0000d1')),
+               ('mips',struct.pack('<II',0x03e00008,0x03e00008)),
+               ('mips',struct.pack('<II',0x03e00008,0x8c020000)),
+               ('mips',struct.pack('<4I',0x10000000,0,0x03e00008,0)),
+               ('arm',struct.pack('<I',0xe7f000f0)),('mips',struct.pack('<I',0x0000000c)),
                ('sh2',bytes.fromhex('ffff')),('m68k',bytes.fromhex('4e70')),('huc6280',bytes.fromhex('f860')),
                # BRA targets its own 16-bit displacement, not an instruction.
                ('m68k',bytes.fromhex('600000004e75'))]

@@ -11,6 +11,8 @@ on:
       - 'porttool/templates/portable/**'
       - 'scripts/verify_console_homebrew.py'
       - 'scripts/verify_existing_players.py'
+      - 'scripts/check_console_receipts.py'
+      - 'tests/test_static_callback.py'
       - 'tests/portable_fixture.py'
       - 'tests/test_homebrew.py'
 permissions:
@@ -36,6 +38,8 @@ jobs:
       - name: Exercise actual Windows EXEs, GDI, keyboard, touch and save files
         shell: pwsh
         run: python scripts/verify_console_homebrew.py --target windows --compiler clang --scratch "$env:RUNNER_TEMP/console-private" --receipts console-proof
+      - name: Validate and summarize windows gameplay evidence
+        run: python scripts/check_console_receipts.py console-proof windows
       - name: Publish metadata only
         if: always()
         uses: actions/upload-artifact@v4
@@ -67,6 +71,8 @@ jobs:
           PYTHONPATH=tests python -m unittest test_homebrew.HomebrewTests.test_optimized_wasm_handles_high_guest_addresses -v
           python scripts/verify_console_homebrew.py --target web --compiler "$PORTTOOL_CALLBACK_WASM" --scratch "$RUNNER_TEMP/console-private" --receipts console-proof
           python scripts/verify_existing_players.py --compiler "$PORTTOOL_CALLBACK_WASM" --scratch "$RUNNER_TEMP/console-private-existing" --receipts console-proof
+      - name: Validate and summarize web gameplay evidence
+        run: python scripts/check_console_receipts.py console-proof web
       - name: Publish metadata only
         if: always()
         uses: actions/upload-artifact@v4
