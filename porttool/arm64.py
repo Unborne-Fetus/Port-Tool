@@ -34,7 +34,7 @@ class Lowerer:
     def width(self,reg):
         n=self.name(reg)
         if self.vector(reg):return dict(b=8,h=16,s=32,d=64,q=128,v=128)[n[0]]
-        return 32 if n.startswith('w') or n.startswith('s') else 64
+        return 32 if n.startswith('w') else 64
     def vector(self,reg):return bool(re.fullmatch(r'[bhsdqv][0-9]+',self.name(reg)))
     def index(self,reg):
         n=self.name(reg)
