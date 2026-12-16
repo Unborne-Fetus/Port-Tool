@@ -185,3 +185,19 @@ A CMake template can opt into its own platform features using
 `runtime.native_options` and `runtime.web_options`. Set project switches to JSON
 booleans, for example `"web_options": {"BUILD_WEB_PLAYER": true}`. Toolchain
 settings and arbitrary command-line arguments are not accepted in these maps.
+
+### Local Z80 arcade chip maps
+
+Use `python -m porttool assemble-z80 set.zip reviewed-layout.json new-output-dir`
+to verify a known set of locally owned program chips and map their bytes into
+separate CPU address spaces. This reads only the exact members named in the
+layout. The layout's schema is `porttool.arcade-z80-layout/1`, and its `chips`
+array contains objects with `cpu`, `member`, `address`, `size`, and either a full
+lowercase `sha256` or both catalog `sha1` and `crc32`. The receipt always records
+SHA-256 for each verified local chip. The address and size are integer byte values; ranges
+can't overlap within one CPU. Bank-switched layouts are not supported.
+
+The output is private binary input for future recovery, plus a receipt of what
+was mapped. It does not disassemble, compile, run or identify a game by name.
+Use a reviewed layout with independently verified hashes, not hashes generated
+from an unknown ZIP. The chip data is not a Site attachment.

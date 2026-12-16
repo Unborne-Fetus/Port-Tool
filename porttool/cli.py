@@ -8,6 +8,7 @@ from .projects import Workspace
 from .operations import perform, run_task
 from .formats import extract_member
 from .runtime import stage_runtime
+from .arcade import assemble_z80
 
 
 def main(argv=None):
@@ -28,11 +29,13 @@ def main(argv=None):
     p=commands.add_parser("review-import");p.add_argument("project_id");p.add_argument("packet",type=Path)
     p=commands.add_parser("reviews");p.add_argument("project_id")
     p=commands.add_parser("extract");p.add_argument("archive",type=Path);p.add_argument("member");p.add_argument("output",type=Path)
+    p=commands.add_parser("assemble-z80");p.add_argument("archive",type=Path);p.add_argument("layout",type=Path);p.add_argument("output",type=Path)
     p=commands.add_parser("serve");p.add_argument("--port",type=int,default=0);p.add_argument("--no-open",action="store_true")
     args=parser.parse_args(argv);log=lambda line:print(line,file=sys.stderr,flush=True)
     try:
         if args.command=="capabilities":result=capabilities()
         elif args.command=="extract":result={"output":str(extract_member(args.archive,args.member,args.output))}
+        elif args.command=="assemble-z80":result=assemble_z80(args.archive,args.layout,args.output)
         else:
             workspace=Workspace(args.workspace)
             if args.command in (None,"serve"):
