@@ -18,6 +18,28 @@ instructions and unreviewed edges reject recovery; unimplemented hardware and
 code writes stop execution. There is no console CPU interpreter, JIT, or
 dynamic fallback. Existing recovery backends remain available separately.
 
+## What the player tests cover
+
+| Demo | Windows EXE | Browser | Audio tested | State tested |
+| --- | --- | --- | --- | --- |
+| Game Boy, Game Boy Color | Unchecked | Directional tile changes over HTTP | None | None |
+| Game Boy Advance, SNES | Unchecked | Movement and goal over HTTP | None | None |
+| Master System, Game Gear | Unchecked | Movement and goal over HTTP | WebAudio PSG | None |
+| DS | Movement and touch | Direct file, goal and touch | PCM | Host snapshot |
+| Genesis, Sega CD, 32X, PC Engine | Movement | Direct file and goal | PSG | Host snapshot |
+| Saturn, Dreamcast, PlayStation, Neo Geo | Movement | Direct file and goal | None | Host snapshot |
+| PS2 with pad API substitute | Movement | Direct file and goal | None | Host snapshot |
+| PSP with firmware API substitutes | Movement | Direct file and goal | PCM | Host snapshot |
+
+The [gameplay workflow](https://github.com/Unborne-Fetus/Port-Tool/actions/workflows/console-homebrew.yml)
+requires exactly 11 Windows and 17 browser results. Open a successful run's
+summary for the per-system test type, audio observations and input hashes.
+The metadata artifacts include build and output hashes for the eleven new
+players. Windows checks the displayed player and movement. Browser checks
+also verify the goal color in the new demos. Audio checks require generated
+samples on Windows and queued buffers in Chromium. Windows queue submission
+depends on the runner's audio device.
+
 ## Exact hardware scope
 
 | Platform | New executable route | Graphics / input | Audio in fixture | Still missing |
@@ -39,6 +61,17 @@ recreating firmware boot. A callback returning successfully is not itself a
 gameplay result. The proof must also demonstrate guest-controlled movement,
 the guest's goal rule, and displayed pixels. The original six backends keep
 their previous scope; their presence does not imply complete console support.
+
+### Branch scheduling
+
+The MIPS and SH compilers lower supported instructions in branch delay slots
+ahead of time. A conditional branch samples its decision before the slot runs.
+Returns capture the target before the slot changes registers. The PlayStation
+demo submits its final GPU command word in a return slot. PS2 and PSP persist
+the player position there. The 32X, Saturn and Dreamcast demos calculate the
+player address in a call slot. The compiler rejects shared slots, nested
+branches, SH PC-relative loads in slots and MIPS loads in slots. Ordinary
+MIPS loads still require a following NOP.
 
 ## Local builds
 
@@ -91,12 +124,22 @@ metadata receipts may be exchanged; returned patches remain review-only.
 
 ## Reproduce verification
 
+From the repository root, install the package in editable mode with
+`python -m pip install -e . playwright` and install the test browser with
+`python -m playwright install chromium`. Run Windows and browser proofs in
+separate metadata directories. Use the same browser metadata directory for
+the two browser commands below.
+
 ```sh
 python -m unittest discover -s tests -p test_homebrew.py -v
 python scripts/verify_console_homebrew.py --target windows --compiler clang \
   --scratch OUTSIDE_REPO_NEW_PRIVATE_DIRECTORY --receipts METADATA_DIRECTORY
 python scripts/verify_console_homebrew.py --target web --compiler PATH_TO_WASM_CLANG \
-  --scratch ANOTHER_OUTSIDE_REPO_NEW_PRIVATE_DIRECTORY --receipts METADATA_DIRECTORY
+  --scratch ANOTHER_OUTSIDE_REPO_NEW_PRIVATE_DIRECTORY --receipts WEB_METADATA_DIRECTORY
+python scripts/verify_existing_players.py --compiler PATH_TO_WASM_CLANG \
+  --scratch THIRD_OUTSIDE_REPO_NEW_PRIVATE_DIRECTORY --receipts WEB_METADATA_DIRECTORY
+python scripts/check_console_receipts.py WEB_METADATA_DIRECTORY web
+python scripts/check_console_receipts.py METADATA_DIRECTORY windows
 ```
 
 The Windows proof launches real EXEs, sends window keyboard/touch messages,
