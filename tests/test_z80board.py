@@ -1,6 +1,7 @@
 """Verified board recipe emission and independent CPU ABI linking."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,6 +12,8 @@ from zipfile import ZipFile
 
 from porttool.arcade import assemble_z80
 from porttool.z80board import emit_z80_board
+
+EMCC = os.environ.get("PORTTOOL_EMCC") or shutil.which("emcc")
 
 
 class Z80BoardTests(unittest.TestCase):
@@ -49,24 +52,8 @@ class Z80BoardTests(unittest.TestCase):
                 emit_z80_board(root / "maps", path, root / "generated")
             self.assertFalse((root / "generated").exists())
 
-    @unittest.skipUnless(shutil.which("cc") or shutil.which("clang"), "A C compiler is required")
-    def test_two_compiled_processors_share_host_bus_but_not_registers(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            cfg = root / "recipe.json"
-            cfg.write_text(json.dumps(self.mapped_board(root)))
-            generated = root / "generated"
-            process = subprocess.run([sys.executable, "-m", "porttool", "emit-z80-board", str(root / "maps"),
-                                      str(cfg), str(generated)], capture_output=True, text=True, check=True)
-            result = json.loads(process.stdout)
-            self.assertEqual(["cpu-main-cpu.c", "cpu-sound.c"], [cpu["file"] for cpu in result["cpus"]])
-            self.assertFalse(result["compiled"])
-            self.assertFalse(result["gameplay_verified"])
-            self.assertEqual(result, emit_z80_board(root / "maps", cfg, root / "repeat"))
-            self.assertEqual(result["header_sha256"], hashlib.sha256((generated / "z80-board.h").read_bytes()).hexdigest())
-            self.assertEqual({"cpu-main-cpu.c", "cpu-sound.c", "z80-board.h", "z80-board.json"},
-                             {path.name for path in generated.iterdir()})
-            (generated / "host.c").write_text('''
+    def write_host_harness(self, generated):
+        (generated / "host.c").write_text('''
 #include "z80-board.h"
 #include <assert.h>
 static uint8_t data,stack[2];
@@ -93,8 +80,45 @@ int main(void) {
     return 0;
 }
 ''')
+    @unittest.skipUnless(shutil.which("cc") or shutil.which("clang"), "A C compiler is required")
+    def test_two_compiled_processors_share_host_bus_but_not_registers(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / "recipe.json"
+            cfg.write_text(json.dumps(self.mapped_board(root)))
+            generated = root / "generated"
+            process = subprocess.run([sys.executable, "-m", "porttool", "emit-z80-board", str(root / "maps"),
+                                      str(cfg), str(generated)], capture_output=True, text=True, check=True)
+            result = json.loads(process.stdout)
+            self.assertEqual(["cpu-main-cpu.c", "cpu-sound.c"], [cpu["file"] for cpu in result["cpus"]])
+            self.assertFalse(result["compiled"])
+            self.assertFalse(result["gameplay_verified"])
+            self.assertEqual(result, emit_z80_board(root / "maps", cfg, root / "repeat"))
+            self.assertEqual(result["header_sha256"], hashlib.sha256((generated / "z80-board.h").read_bytes()).hexdigest())
+            self.assertEqual({"cpu-main-cpu.c", "cpu-sound.c", "z80-board.h", "z80-board.json"},
+                             {path.name for path in generated.iterdir()})
+            self.write_host_harness(generated)
             exe = root / ("board.exe" if sys.platform == "win32" else "board")
             subprocess.run([shutil.which("cc") or shutil.which("clang"), "-std=c11", "-Wall", "-Wextra", "-Werror",
                             str(generated / "host.c"), *(str(generated / c["file"]) for c in result["cpus"]),
                             "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True, cwd=root)
+
+
+    @unittest.skipUnless(EMCC and shutil.which("node"), "Activated Emscripten and Node are required")
+    def test_paged_board_links_and_runs_in_webassembly(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / "recipe.json"
+            cfg.write_text(json.dumps(self.mapped_board(root)))
+            generated = root / "generated"
+            result = emit_z80_board(root / "maps", cfg, generated)
+            self.assertTrue(all(cpu["dispatch_page_bytes"] == 256 for cpu in result["cpus"]))
+            self.write_host_harness(generated)
+            js = root / "board-probe.js"
+            subprocess.run([EMCC, "-O1", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-sENVIRONMENT=node", "-sEXIT_RUNTIME=1", "-sWASM_ASYNC_COMPILATION=0",
+                            str(generated / "host.c"), *(str(generated / c["file"]) for c in result["cpus"]),
+                            "-o", str(js)], check=True, cwd=root)
+            self.assertEqual((root / "board-probe.wasm").read_bytes()[:4], b"\0asm")
+            subprocess.run([shutil.which("node"), str(js)], check=True, cwd=root)
