@@ -16,6 +16,46 @@ from portable_fixture import ds_game, homebrew_fixture
 
 
 class HomebrewTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('cc') or os.name=='nt','native compiler unavailable')
+    def test_runtime_rejects_code_writes_unknown_io_and_abi_writes_to_text(self):
+        cases=[]
+        for address,expected in ((0x02000000,'immutable'),(0x05000000,'Unimplemented')):
+            data=ds_game();literal=struct.pack('<I',0x04000000);offset=data.index(literal,0x200)
+            mutated=data[:offset]+struct.pack('<I',address)+data[offset+4:]
+            cases.append((mutated,{'platform':'nds'},expected))
+        data,profile=homebrew_fixture('psp')
+        before=struct.pack('<II',0x3c040882,0x34840010);after=struct.pack('<II',0x3c040880,0x34840000)
+        self.assertIn(before,data);cases.append((data.replace(before,after,1),profile,'writable'))
+        for data,profile,message in cases:
+            with self.subTest(message=message),tempfile.TemporaryDirectory() as folder:
+                root=Path(folder);source=root/'input';source.write_bytes(data);port=root/'port'
+                recover(source,port,hashlib.sha256(data).hexdigest(),profile);result=build(port,'library')
+                game=ctypes.CDLL(str(port/result['artifact']));game.pt_error.restype=ctypes.c_char_p
+                try:
+                    self.assertEqual(game.pt_init(),1);self.assertEqual(game.pt_step(0,0,0,0),0);self.assertIn(message,game.pt_error().decode())
+                finally:
+                    import _ctypes
+                    (_ctypes.FreeLibrary if os.name=='nt' else _ctypes.dlclose)(game._handle)
+
+    @unittest.skipUnless(shutil.which('cc') or os.name=='nt','native compiler unavailable')
+    def test_source_edits_rebind_build_and_reject_previous_snapshot(self):
+        import _ctypes
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);data,profile=homebrew_fixture('ps1');source=root/'input';source.write_bytes(data);port=root/'port'
+            recover(source,port,hashlib.sha256(data).hexdigest(),profile);first=build(port,'library')
+            game=ctypes.CDLL(str(port/first['artifact']));game.pt_save.restype=ctypes.c_void_p
+            try:
+                game.pt_init();self.assertEqual(game.pt_step(0,0,0,0),1);n=game.pt_state_size();saved=ctypes.string_at(game.pt_save(),n)
+            finally:(_ctypes.FreeLibrary if os.name=='nt' else _ctypes.dlclose)(game._handle)
+            source_file=port/'game.c';source_file.write_text(source_file.read_text()+'\n/* local reviewed source edit */\n')
+            second=build(port,'library');self.assertNotEqual(first['build_id'],second['build_id'])
+            self.assertEqual(second['source_hashes']['game.c'],hashlib.sha256(source_file.read_bytes()).hexdigest())
+            game=ctypes.CDLL(str(port/second['artifact']));game.pt_save.restype=ctypes.c_void_p
+            try:
+                game.pt_init();self.assertEqual(game.pt_step(0,0,0,0),1);initial=game.pt_hash();ctypes.memmove(game.pt_save(),saved,n)
+                self.assertEqual(game.pt_load(n),0);self.assertEqual(game.pt_hash(),initial)
+            finally:(_ctypes.FreeLibrary if os.name=='nt' else _ctypes.dlclose)(game._handle)
+
     def test_embedded_input_sources_stay_out_of_site_packets(self):
         from porttool.exchange import check_text
         for content in ('/* PORTTOOL_PRIVATE_GAME_DATA */\nconst char image[]={1,2};','<!-- PORTTOOL_PRIVATE_GAME_DATA -->\n<html>'):

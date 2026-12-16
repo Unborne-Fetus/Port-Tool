@@ -25,6 +25,12 @@ static int16_t pcm[800];
 static unsigned screen_w,screen_h;
 static uint32_t raw_read(const unsigned char *p,unsigned w,int big){uint32_t v=0;for(unsigned i=0;i<w;i++)v|=(uint32_t)p[i]<<(8*(big?w-1-i:i));return v;}
 static void raw_write(unsigned char*p,unsigned w,uint32_t v,int big){for(unsigned i=0;i<w;i++)p[i]=(unsigned char)(v>>(8*(big?w-1-i:i)));}
+static uint32_t bus_address(Cpu*s,uint32_t a){
+ if((PLATFORM>=3&&PLATFORM<=5)||(PLATFORM==6&&s->id==0))a&=0xffffffu;
+ if(PLATFORM==6&&s->id!=0&&a>=0x26000000u&&a<0x26040000u)a-=0x20000000u;
+ if(PLATFORM==8&&a>=0x0c000000u&&a<0x0d000000u)a|=0x80000000u;
+ return a;
+}
 static unsigned char *ram_at(uint32_t a,unsigned w){
  if(PLATFORM==8&&a>=0x0c000000u&&a<0x0c400000u)a|=0x80000000u;
  if(a>=RAM_BASE&&a-RAM_BASE<=RAM_SPAN-w)return machine.ram+a-RAM_BASE;
@@ -34,11 +40,23 @@ static unsigned char *ram_at(uint32_t a,unsigned w){
  return 0;
 }
 static int text_at(uint32_t a,unsigned w){for(unsigned i=0;i<IMAGE_COUNT;i++)if(images[i].size>=w&&a>=images[i].base&&a-images[i].base<=images[i].size-w)return (int)i+1;return 0;}
+static unsigned char *writable_buffer(Cpu*s,uint32_t a,unsigned n){
+ if(!n||n>RAM_SPAN)return 0;
+ a=bus_address(s,a);
+ for(unsigned i=0;i<IMAGE_COUNT;i++)if((uint64_t)a+n>images[i].base&&(uint64_t)a<(uint64_t)images[i].base+images[i].size){fail(s,"ABI write overlaps immutable static text/literals");return 0;}
+ return ram_at(a,n);
+}
+static const unsigned char *readable_buffer(Cpu*s,uint32_t a,unsigned n){
+ if(!n||n>RAM_SIZE)return 0;a=bus_address(s,a);int i=text_at(a,n);
+ if(i)return images[i-1].data+a-images[i-1].base;
+ for(unsigned j=0;j<IMAGE_COUNT;j++)if((uint64_t)a+n>images[j].base&&(uint64_t)a<(uint64_t)images[j].base+images[j].size)return 0;
+ return n<=RAM_SPAN?ram_at(a,n):0;
+}
 static uint32_t ds_buttons(void){return 0x3ffu&~machine.buttons;}
 static uint32_t rd(Cpu*s,uint32_t a,unsigned w){
  if(s->failed)return 0;
  if((w!=1&&w!=2&&w!=4)||(a&(w-1))){fail(s,"Unaligned or invalid bus read");return 0;}
- if(PLATFORM>=3&&PLATFORM<=5||PLATFORM==6&&s->id==0)a&=0xffffffu;
+ a=bus_address(s,a);
  int text=text_at(a,w);if(text)return raw_read(images[text-1].data+a-images[text-1].base,w,BIG_ENDIAN_GUEST);
  unsigned char*p=ram_at(a,w);if(p)return raw_read(p,w,BIG_ENDIAN_GUEST);
  if(PLATFORM==1){
@@ -86,19 +104,19 @@ static void psg_write(unsigned v){
  else if(!(machine.psg_latch&1)&&machine.psg_latch<6){unsigned ch=machine.psg_latch>>1;machine.psg_divider[ch]=(machine.psg_divider[ch]&15)|((v&63)<<4);}
 }
 static int maple_dma(Cpu*s){
- unsigned address=raw_read(machine.io+0x204,4,0);unsigned char*p=ram_at(address,16);
+ unsigned address=raw_read(machine.io+0x204,4,0);const unsigned char*p=readable_buffer(s,address,16);
  if(!p||raw_read(p,4,0)!=0x80000001u||raw_read(p+8,4,0)!=0x01002009u||raw_read(p+12,4,0)!=0x01000000u)return fail(s,"Unsupported Maple DMA request");
- unsigned char*out=ram_at(raw_read(p+4,4,0),16);if(!out)return fail(s,"Maple response outside RAM");
+ unsigned char*out=writable_buffer(s,raw_read(p+4,4,0),16);if(!out)return fail(s,"Maple response outside writable RAM");
  unsigned buttons=65535;const unsigned map[10]={2,1,31,3,7,6,4,5,9,10};for(unsigned i=0;i<10;i++)if(map[i]!=31&&(machine.buttons&(1u<<i)))buttons&=~(1u<<map[i]);
  raw_write(out,4,0x03002008u,0);raw_write(out+4,4,0x01000000u,0);raw_write(out+8,4,buttons,0);raw_write(out+12,4,0x80808080u,0);raw_write(machine.io+0x218,4,0,0);return 1;
 }
 static int gif_dma(Cpu*s){
- unsigned address=raw_read(machine.io+0x210,4,0),qwc=raw_read(machine.io+0x220,4,0);unsigned char*p=ram_at(address,16);
+ unsigned address=raw_read(machine.io+0x210,4,0),qwc=raw_read(machine.io+0x220,4,0);const unsigned char*p=readable_buffer(s,address,16);
  if(!p||!qwc||qwc>65)return fail(s,"Invalid GIF DMA mapping");
  unsigned tag=raw_read(p,4,0),high=raw_read(p+4,4,0),loops=tag&0x7fff;
  if(qwc!=loops+1||high!=0x10000000u||raw_read(p+8,4,0)!=0x0eu||raw_read(p+12,4,0)!=0)return fail(s,"Only PACKED A+D GIF packets are supported");
  for(unsigned i=0;i<loops;i++){
-  p=ram_at(address+16*(i+1),16);if(!p)return fail(s,"GIF packet leaves RAM");
+  p=readable_buffer(s,address+16*(i+1),16);if(!p)return fail(s,"GIF packet leaves RAM");
   unsigned value=raw_read(p,4,0),reg=raw_read(p+8,4,0);if(raw_read(p+12,4,0))return fail(s,"Invalid GIF A+D register");
   if(reg==0){if(value!=6)return fail(s,"Only untextured GS sprites are supported");machine.gs_prim=value;machine.gs_phase=0;}
   else if(reg==0x4c){if(value!=0x00050000u)return fail(s,"Only a 320-wide PSMCT32 GS framebuffer is supported");machine.gs_frame=1;}
@@ -119,7 +137,7 @@ static void h_mpr(Cpu*s,unsigned mask,unsigned value){if((mask!=1||value!=255)&&
 static void wr(Cpu*s,uint32_t a,unsigned w,uint32_t v){
  if(s->failed)return;
  if((w!=1&&w!=2&&w!=4)||(a&(w-1))){fail(s,"Unaligned or invalid bus write");return;}
- if(PLATFORM>=3&&PLATFORM<=5||PLATFORM==6&&s->id==0)a&=0xffffffu;
+ a=bus_address(s,a);
  /* Reject even partial writes overlapping immutable translated instructions. */
  for(unsigned i=0;i<IMAGE_COUNT;i++)if((uint64_t)a+w>images[i].base&&(uint64_t)a<images[i].base+images[i].size){fail(s,"Write to immutable static text/literal region");return;}
  unsigned char*p=ram_at(a,w);if(p){raw_write(p,w,v,BIG_ENDIAN_GUEST);return;}
@@ -200,12 +218,12 @@ static void wr(Cpu*s,uint32_t a,unsigned w,uint32_t v){
  fail(s,"Unimplemented peripheral or memory write");
 }
 static void service(Cpu*s,unsigned id){uint32_t*r=s->r;unsigned char*p;
- if(PLATFORM==10&&id==1){if(r[5]!=1||(p=ram_at(r[4],16))==0){fail(s,"Only one PSP control sample is supported");return;}bytes_zero(p,16);raw_write(p,4,machine.frames,0);
+ if(PLATFORM==10&&id==1){if(r[5]!=1||(p=writable_buffer(s,r[4],16))==0){fail(s,"Only one PSP control sample in writable RAM is supported");return;}bytes_zero(p,16);raw_write(p,4,machine.frames,0);
   unsigned b=0;const unsigned map[10]={14,13,0,3,5,7,4,6,9,8};for(unsigned i=0;i<10;i++)if(machine.buttons&(1u<<i))b|=1u<<map[i];raw_write(p+4,4,b,0);p[8]=p[9]=128;r[2]=1;return;}
  if(PLATFORM==10&&id==2){if(r[4]<0x04000000u||r[4]-0x04000000u>VRAM_SIZE-512*272*4||r[5]!=512||r[6]!=3||r[7]>1){fail(s,"Unsupported PSP framebuffer configuration");return;}machine.display_address=r[4]-0x04000000u;machine.display_stride=r[5];machine.display_format=r[6];r[2]=0;return;}
  if(PLATFORM==10&&id==3){if((r[4]!=0&&r[4]!=0xffffffffu)||!r[5]||r[5]>800||r[5]%64||r[6]!=0x10){fail(s,"Only one mono PSP PCM16 channel is supported");return;}machine.firmware_audio_length=r[5];r[2]=0;return;}
- if(PLATFORM==10&&id==4){unsigned n=machine.firmware_audio_length;if(r[4]||r[5]>0x8000||r[6]>0x8000||!n||(p=ram_at(r[7],n*2))==0){fail(s,"Unsupported PSP audio output buffer");return;}unsigned volume=(r[5]+r[6])/2;for(unsigned i=0;i<n;i++)machine.firmware_pcm[i]=(int16_t)((int16_t)raw_read(p+2*i,2,0)*(int)volume/32768);machine.firmware_audio_pending=n;r[2]=n;return;}
- if(PLATFORM==9&&id==5){if(r[4]||r[5]||(p=ram_at(r[6],32))==0){fail(s,"Only PS2 port 0 slot 0 padRead is supported");return;}bytes_zero(p,32);p[1]=0x70;unsigned buttons=65535;const unsigned map[10]={14,13,0,3,5,7,4,6,11,10};for(unsigned i=0;i<10;i++)if(machine.buttons&(1u<<i))buttons&=~(1u<<map[i]);raw_write(p+2,2,buttons,0);p[4]=p[5]=p[6]=p[7]=128;r[2]=1;return;}
+ if(PLATFORM==10&&id==4){unsigned n=machine.firmware_audio_length;const unsigned char*samples=readable_buffer(s,r[7],n*2);if(r[4]||r[5]>0x8000||r[6]>0x8000||!n||!samples){fail(s,"Unsupported PSP audio output buffer");return;}unsigned volume=(r[5]+r[6])/2;for(unsigned i=0;i<n;i++)machine.firmware_pcm[i]=(int16_t)((int16_t)raw_read(samples+2*i,2,0)*(int)volume/32768);machine.firmware_audio_pending=n;r[2]=n;return;}
+ if(PLATFORM==9&&id==5){if(r[4]||r[5]||(p=writable_buffer(s,r[6],32))==0){fail(s,"Only PS2 port 0 slot 0 padRead into writable RAM is supported");return;}bytes_zero(p,32);p[1]=0x70;unsigned buttons=65535;const unsigned map[10]={14,13,0,3,5,7,4,6,11,10};for(unsigned i=0;i<10;i++)if(machine.buttons&(1u<<i))buttons&=~(1u<<map[i]);raw_write(p+2,2,buttons,0);p[4]=p[5]=p[6]=p[7]=128;r[2]=1;return;}
  fail(s,"No firmware service binding for this input");
 }
 static uint32_t rgb555(unsigned c){unsigned r=c&31,g=(c>>5)&31,b=(c>>10)&31;return 0xff000000u|((r*255/31))|((g*255/31)<<8)|((b*255/31)<<16);}
@@ -266,7 +284,7 @@ static unsigned mix_audio(void){
    for(unsigned i=0;i<735;i++){
     unsigned index=(unsigned)((uint64_t)machine.audio_phase*rate/44100u);
     if(index>=length){if(loop==1){machine.audio_phase=0;index=0;}else{cnt&=~0x80000000u;raw_write(machine.io+0x400,4,cnt,0);break;}}
-    unsigned char *p=ram_at(source+2*index,2);if(!p){last_error="DS PCM outside RAM";machine.cpu[0].failed=1;break;}
+    const unsigned char *p=readable_buffer(&machine.cpu[1],source+2*index,2);if(!p){last_error="DS PCM outside mapped memory";machine.cpu[0].failed=1;break;}
     pcm[count++]=(int16_t)((int16_t)raw_read(p,2,0)*(int)volume/127);machine.audio_phase++;
    }
   }

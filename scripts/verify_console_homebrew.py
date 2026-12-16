@@ -78,7 +78,9 @@ def windows(port,platform,scratch):
         if platform=='nds':
             x=int(120.5*rect.right/256);y=int((192+40.5)*rect.bottom/384);lp=x|(y<<16)
             user.PostMessageW(window,0x201,1,lp);time.sleep(.09);user.PostMessageW(window,0x202,0,lp);time.sleep(.06)
-            dc=user.GetDC(window);touch=(gdi.GetPixel(dc,x,y)&0xffffff)==0xffffff;user.ReleaseDC(window,dc);assert touch
+            touched=[r for r in rows() if r['touch_down'] and r['touch_pixel']==0xffffff];assert touched,'ARM7 touch did not change the guest bitmap'
+            point=touched[-1];px=int((point['touch_x']+.5)*rect.right/256);py=int((192+point['touch_y']+.5)*rect.bottom/384)
+            dc=user.GetDC(window);touch=any((gdi.GetPixel(dc,px+dx,py+dy)&0xffffff)==0xffffff for dx in range(-2,3) for dy in range(-2,3));user.ReleaseDC(window,dc);assert touch,'Guest touch point not found near its scaled GDI position'
         user.PostMessageW(window,0x10,0,0)
         stdout,stderr=process.communicate(timeout=15)
         if process.returncode:raise AssertionError(stderr)

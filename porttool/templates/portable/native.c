@@ -87,7 +87,7 @@ int main(int argc,char**argv){
 #else
   (void)fast;
 #endif
-  if(trace){fprintf(trace,"{\"frame\":%u,\"buttons\":%u,\"hash\":%u,\"audio_samples\":%u,\"audio_hash\":%u}\n",frame,input,pt_hash(),pt_audio_count(),fingerprint(pt_pcm(),pt_audio_count()*2));fflush(trace);}
+  if(trace){fprintf(trace,"{\"frame\":%u,\"buttons\":%u,\"hash\":%u,\"audio_samples\":%u,\"audio_hash\":%u,\"touch_down\":%u,\"touch_x\":%u,\"touch_y\":%u,\"touch_pixel\":%u}\n",frame,input,pt_hash(),pt_audio_count(),fingerprint(pt_pcm(),pt_audio_count()*2),machine.touch_down,machine.touch_x,machine.touch_y,PLATFORM==1?pixels[(192+machine.touch_y)*256+machine.touch_x]&0xffffffu:0);fflush(trace);}
   frame++;
  }
  free(snapshot);if(trace)fclose(trace);
