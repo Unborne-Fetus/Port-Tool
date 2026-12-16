@@ -158,3 +158,14 @@ python -m porttool stage-runtime PROJECT_ID /path/to/new-runtime-workspace
 
 Only attach build code you trust. Staging neither compiles nor runs it; the
 output remains local, and a staged or compiled runtime is not gameplay proof.
+
+For N64 cartridge recovery, a reviewed per-image exception list can be set
+as `runtime.n64_reviewed_exclusions`: an object containing `source_sha256`
+and a `symbols` map from reviewed function name to reason. The list must match
+the cartridge digest and selected function map. Port Tool reports these
+functions as untranslated and retains an explicit runtime verification
+blocker; it never creates an empty implementation or claims gameplay from
+their exclusion.
+
+Set `runtime.n64_functions_per_file` to 1 when your runtime expects one
+C file per function rather than the default batches of 50.

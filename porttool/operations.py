@@ -15,6 +15,7 @@ from .formats import canonical_n64, sha256, safe_member
 from .projects import write_json
 from .powerpc import lower_static_gekko, stage_support
 from .runtime import stage_runtime
+from .n64 import reviewed_exclusions
 
 
 def resource_root():
@@ -87,7 +88,7 @@ def _audit(directory):
 def recover(project, options, log):
     source,settings=verify_source(project);report=project.report();image=report["image"]
     run_id=uuid.uuid4().hex[:12];stage=project.root/"recovery"/run_id;stage.mkdir(parents=True)
-    fmt=image["format"]; lowered=[]
+    fmt=image["format"]; lowered=[]; exclusions={}
     if fmt in ("dol","gamecube-disc"):
         tool=find_tool("dolrecomp",settings);input_file=_dol_input(source,report,stage)
         cpu="broadway" if settings.get("platform")=="wii" else "gekko"
@@ -110,15 +111,23 @@ def recover(project, options, log):
         if fmt!="n64-rom" and settings.get("platform")!="n64":
             raise ValueError("A MIPS ELF does not identify a console. Set platform to n64 only for an N64-compatible executable.")
         tool=find_tool("N64Recomp",settings);generated=stage/"output"
-        config="[input]\nfunctions_per_output_file = 50\noutput_func_path = "+json.dumps(str(generated))+"\n"
+        per_file=settings.get("runtime",{}).get("n64_functions_per_file",50)
+        if type(per_file) is not int or not 1<=per_file<=128:
+            raise ValueError("runtime.n64_functions_per_file must be an integer from 1 to 128")
+        config=f"[input]\nfunctions_per_output_file = {per_file}\noutput_func_path = "+json.dumps(str(generated))+"\n"
         if fmt=="n64-rom":
             symbol=Path(settings.get("symbols_file", "")).expanduser()
             if not settings.get("symbols_file") or not symbol.is_file(): raise ValueError("Provide a reviewed function/symbol TOML in project settings. The ROM header does not supply function boundaries.")
+            exclusions=reviewed_exclusions(settings.get("runtime",{}).get("n64_reviewed_exclusions"),
+                                           report["source"]["sha256"],symbol)
             canonical=stage/"input.z64"
             with source.open("rb") as src,canonical.open("xb") as dest:
                 for chunk in iter(lambda:src.read(1024*1024),b""):dest.write(canonical_n64(chunk,image["metadata"]["byte_order"]))
             config+="entrypoint = "+hex(image["entry"])+"\nrom_file_path = "+json.dumps(str(canonical))+"\nsymbols_file_path = "+json.dumps(str(symbol.resolve()))+"\n"
         else: config+="elf_path = "+json.dumps(str(source))+"\n"
+        if exclusions:
+            config+="\n[patches]\nignored = "+json.dumps(list(exclusions))+"\n"
+            log(f"{len(exclusions)} reviewed N64 symbols excluded from translation; runtime must verify their handling")
         conf=stage/"recompile.toml";conf.write_text(config,encoding="utf-8");run([tool,str(conf)],stage,log);backend="n64recomp"
     else:
         raise ValueError("This input has analysis support but no C recovery backend yet. Extract its executable or implement an architecture backend; no emulator fallback will be used.")
@@ -131,7 +140,12 @@ def recover(project, options, log):
         report["recovery"]["static_sites_lowered"]=len(lowered)
         report["recovery"]["static_lowering_manifest"]=str((stage/"static-lowering.json").relative_to(project.root))
     report["stages"][2]["state"]="complete"
-    report["blockers"]=[b for b in report["blockers"] if b["id"]!="cpu-lowering"]
+    report["blockers"]=[b for b in report["blockers"] if b["id"] not in {"cpu-lowering","n64-exclusions"}]
+    if exclusions:
+        report["recovery"]["reviewed_exclusions"]=exclusions
+        report["blockers"].insert(0,{"id":"n64-exclusions","title":"Verify excluded N64 symbols in the host",
+            "detail":f"{len(exclusions)} reviewed symbols were not translated. Provide native host services or verify they are outside the exercised paths.",
+            "status":"open","severity":"blocking"})
     if audit["fallback_sites"]:
         report["blockers"].insert(0,{"id":"cpu-lowering","title":"Resolve generated CPU fallback sites","detail":f"The source audit found {audit['fallback_sites']} sites. Implement static semantics or host services and audit again. No interpreter fallback is enabled.","status":"open","severity":"blocking"})
     project.save(report);return report["recovery"]
