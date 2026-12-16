@@ -9,7 +9,7 @@ import shutil
 
 from .formats import safe_member, sha256
 
-SOURCE_EXTENSIONS = {".c", ".cc", ".cpp", ".h", ".hpp", ".inc"}
+SOURCE_EXTENSIONS = {".c", ".cc", ".cpp", ".h", ".hpp", ".inc", ".inl"}
 SKIP_NAMES = {".git", ".hg", ".svn", ".env", ".venv", "__pycache__", "node_modules",
               "CMakeCache.txt", "CMakeFiles"}
 
