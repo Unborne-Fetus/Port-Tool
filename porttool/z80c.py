@@ -191,6 +191,27 @@ def _body(pc, data):
     if op in (0x02, 0x12, 0x77):
         hi, lo = {0x02:"bc", 0x12:"de", 0x77:"hl"}[op]
         return commit(f"write8(bus, (s->{hi} << 8) | s->{lo}, s->a);", 7)
+    if op in (0x22,0x2A) or op==0xED and data[1]&0xc7==0x43:
+        if op==0xED:
+            address=data[2] | (data[3]<<8)
+            pair=("bc","de","hl","sp")[(data[1]>>4)&3]
+            load=bool(data[1]&8)
+            cycles=20
+        else:
+            address=target()
+            pair="hl"
+            load=op==0x2A
+            cycles=16
+        upper=(address+1)&0xffff
+        if load:
+            lo=f"read8(bus,0x{address:04x})"
+            hi=f"read8(bus,0x{upper:04x})"
+            expr=(f"{{uint8_t lo={lo};uint8_t hi={hi}; s->sp=(hi<<8)|lo;}}" if pair=="sp"
+                  else f"s->{pair[1]}={lo}; s->{pair[0]}={hi};")
+        else:
+            lo,hi=("s->sp", "s->sp>>8") if pair=="sp" else (f"s->{pair[1]}", f"s->{pair[0]}")
+            expr=f"write8(bus,0x{address:04x},(uint8_t)({lo})); write8(bus,0x{upper:04x},(uint8_t)({hi}));"
+        return commit(expr,cycles)
     if op == 0x32:
         return commit(f"write8(bus, 0x{target():04x}, s->a);", 13)
     if op == 0x3A:

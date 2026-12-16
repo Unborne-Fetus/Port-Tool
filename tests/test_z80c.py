@@ -93,7 +93,7 @@ int main(void) {
     def test_compiled_calls_return_to_precompiled_pc_and_preserve_alt_registers(self):
         # Primary B=12, shadow B=34; nested function temporarily pushes and
         # rewrites BC, then the caller switches back and halts.
-        data = bytes.fromhex("310090 0612 d9 0634 cd1000 d9 76 00 00 00 c5 0656 c1 c9 edb0 edb8")
+        data = bytes.fromhex("310090 0612 d9 0634 cd1000 d9 76 00 00 00 c5 0656 c1 c9 edb0 edb8 ed73ffff ed7bffff 22ffff 2affff")
         with TemporaryDirectory() as tmp:
             root=Path(tmp); archive=root/"test.zip"; layout=root/"map.json"
             with ZipFile(archive, "w") as z:
@@ -126,6 +126,18 @@ int main(void){
     assert(porttool_z80_run(&s,2,0,r,w)==PORTTOOL_Z80_BUDGET);
     assert(s.pc==25 && s.cycles==37 && s.c==0 && s.h==0x7f && s.l==0xff);
     assert(s.d==0x90 && s.e==0xff && ram[0x9100]==7 && ram[0x9101]==1);
+    s=(PortToolZ80){.pc=25,.sp=0xface};
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(s.pc==29 && s.cycles==20 && ram[0xffff]==0xce && ram[0]==0xfa);
+    s.sp=0;
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(s.pc==33 && s.cycles==40 && s.sp==0xface);
+    s.h=0x23;s.l=0x45;
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(s.pc==36 && s.cycles==56 && ram[0xffff]==0x45 && ram[0]==0x23);
+    s.h=0;s.l=0;
+    assert(porttool_z80_run(&s,1,0,r,w)==PORTTOOL_Z80_BUDGET);
+    assert(s.pc==39 && s.cycles==72 && s.h==0x23 && s.l==0x45);
 }
 ''')
             out=root/("probe.exe" if sys.platform=="win32" else "probe")
