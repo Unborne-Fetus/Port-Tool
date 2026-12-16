@@ -14,7 +14,7 @@ def capabilities():
     return {"version":__version__,"game_profiles_required":False,"cpu_interpreter":False,
         "analysis_formats":["N64 ROM (z64/v64/n64)","GameCube disc","DOL","ELF32/64","PE32/64","ZIP inventory","RVZ identification"],
         "architectures":["MIPS","PowerPC","x86","x86-64","ARM","AArch64","RISC-V"],
-        "local_imports":["ZIP chips to reviewed Z80 address maps (assemble-z80)"],
+        "local_imports":["ZIP chips to reviewed Z80 address maps (assemble-z80 and inspect-z80)"],
         "recovery_backends":[{"id":"dolrecomp","input":"DOL / GameCube disc","status":"available with bundled compiler"},
                              {"id":"n64recomp","input":"N64 ROM with reviewed symbol map / MIPS ELF with symbols","status":"available with bundled compiler"}],
         "build_targets":["native CMake project","web CMake project via Emscripten","recovered PowerPC CPU library"],

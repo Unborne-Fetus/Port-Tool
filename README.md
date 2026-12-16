@@ -201,3 +201,12 @@ The output is private binary input for future recovery, plus a receipt of what
 was mapped. It does not disassemble, compile, run or identify a game by name.
 Use a reviewed layout with independently verified hashes, not hashes generated
 from an unknown ZIP. The chip data is not a Site attachment.
+
+After assembly, run `python -m porttool inspect-z80 new-output-dir maincpu
+--entry 0x0000` for a static control-flow report. Provide additional
+`--entry` values only for reviewed entry points. The report follows direct
+branches, calls and restarts, and lists unresolved control transfers,
+conflicts, unmapped bytes, and unsupported instruction forms. It emits neither
+game bytes nor CPU code and cannot establish complete coverage. Opcode
+lengths and direct branch behavior are based on the
+[ZiLOG Z80 CPU User Manual](https://www.zilog.com/docs/z80/UM0080.pdf).
