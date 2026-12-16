@@ -28,7 +28,7 @@ def _read_recipe(path):
     used = set()
     valid_keys = {"cpu", "image_sha256", "entries", "index_halves", "word_tables"}
     for value in cpus:
-        if not isinstance(value, dict) or set(value) != valid_keys:
+        if not isinstance(value, dict) or set(value) not in (valid_keys,valid_keys|{"halt_resumes"}):
             raise ValueError("Board CPUs require name, image SHA-256, entries, index_halves and word_tables")
         name, digest = value["cpu"], value["image_sha256"]
         if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,15}", name):
@@ -39,7 +39,8 @@ def _read_recipe(path):
         used.add(symbol)
         if (not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
                 or type(value["index_halves"]) is not bool or not isinstance(value["entries"], list)
-                or not isinstance(value["word_tables"], list)):
+                or not isinstance(value["word_tables"], list)
+                or "halt_resumes" in value and not isinstance(value["halt_resumes"], list)):
             raise ValueError("Invalid Z80 board CPU digest, entries, index-halves toggle or word tables")
     return raw, sorted(cpus, key=lambda c: c["cpu"])
 
@@ -63,7 +64,7 @@ def emit_z80_board(directory: Path, recipe: Path, output: Path) -> dict:
             filename = f"cpu-{name}.c"
             path = output / filename
             result = emit_z80(directory, name, cpu["entries"], path, index_halves=cpu["index_halves"],
-                              word_tables=cpu["word_tables"], board_prefix=prefix,
+                              word_tables=cpu["word_tables"], halt_resumes=cpu.get("halt_resumes"), board_prefix=prefix,
                               expected_sha256=cpu["image_sha256"])
             manifest["cpus"].append({**result, "file": filename, "symbol_prefix": prefix,
                                      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})

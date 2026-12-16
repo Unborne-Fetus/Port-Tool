@@ -243,6 +243,10 @@ Use `--word-table address:count` only after identifying a table of
 little-endian ROM target addresses. Both Z80 commands validate the table
 and every target against mapped chips, then record the reviewed data as
 additional analysis roots. They do not guess tables or add a runtime fallback.
+A reviewed HALT instruction that actually resumes on a hardware interrupt can
+be listed with `--halt-resume 0xaddress` (or `halt_resumes` in a board CPU recipe).
+The instruction and its continuation must be mapped and the HALT must lie on
+a reached instruction boundary. Execution still waits for a real interrupt.
 
 To emit several verified CPUs for a single local board in one command, use
 `python -m porttool emit-z80-board maps local-board.json new-c-directory`.

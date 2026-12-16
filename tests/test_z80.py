@@ -87,3 +87,19 @@ class Z80FlowTests(unittest.TestCase):
             inspect_z80(self.out,"main",[0],word_tables=[(80,1)])
         with self.assertRaisesRegex(ValueError,"table is outside"):
             inspect_z80(self.out,"main",[0],word_tables=[(64,128)])
+
+
+    def test_reviewed_halt_resume_is_static_but_requires_real_interrupt(self):
+        self.load({0:"76 3e42 c9",8:"3e76 c9",16:"76"})
+        stock=inspect_z80(self.out,"main",[0,8])
+        self.assertIn({"address":0,"reason":"halt resumes through hardware interrupt"},stock["unresolved"])
+        reviewed=inspect_z80(self.out,"main",[0,8],halt_resumes=[0])
+        self.assertEqual([{"kind":"interrupt-resume","address":1}],reviewed["instructions"][0]["edges"])
+        self.assertEqual([0,1,3,8,10],[n["address"] for n in reviewed["instructions"]])
+        self.assertEqual([0],reviewed["reviewed_halt_resumes"])
+        self.assertFalse(reviewed["gameplay_verified"])
+        for bad in ([16],[2],[False],[0,0]):
+            with self.assertRaisesRegex(ValueError,"mapped HALT"):
+                inspect_z80(self.out,"main",[0,8],halt_resumes=bad)
+        with self.assertRaisesRegex(ValueError,"instruction boundary"):
+            inspect_z80(self.out,"main",[0,8],halt_resumes=[9])

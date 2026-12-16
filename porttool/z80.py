@@ -110,7 +110,8 @@ def _instruction(memory, mapped, pc, index_halves):
 
 
 def inspect_z80(directory: Path, cpu: str, entries: list[int], instruction_limit: int = 8192,
-                *, index_halves: bool = False, word_tables: list[tuple[int,int]] | None = None) -> dict:
+                *, index_halves: bool = False, word_tables: list[tuple[int,int]] | None = None,
+                halt_resumes: list[int] | None = None) -> dict:
     """Map reachable instruction sites from reviewed entries in one verified image."""
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,15}", cpu):
         raise ValueError("Invalid CPU name")
@@ -165,6 +166,13 @@ def inspect_z80(directory: Path, cpu: str, entries: list[int], instruction_limit
             raise ValueError("Reviewed word table points outside mapped program chips")
         all_entries.extend(targets)
         declared_tables.append({"address":base,"count":count,"entries":targets})
+    resumable = [] if halt_resumes is None else halt_resumes
+    if (not isinstance(resumable, list) or len(resumable)>16 or any(
+            type(pc) is not int or not 0<=pc<ADDRESS_SPACE or not mapped[pc] or memory[pc]!=0x76
+            or not mapped[(pc+1)&0xffff] for pc in resumable)
+            or len(set(resumable))!=len(resumable)):
+        raise ValueError("Reviewed HALT sites require a mapped HALT opcode followed by mapped ROM")
+    observed_resumes=set()
     pending, attempted, owners, nodes, issues = deque(dict.fromkeys(all_entries)), set(), {}, [], []
     while pending and len(attempted) < instruction_limit:
         pc = pending.popleft()
@@ -186,14 +194,20 @@ def inspect_z80(directory: Path, cpu: str, entries: list[int], instruction_limit
         if any(address in owners for address in occupied):
             issues.append({"address": pc, "reason": "decode overlaps another instruction"})
             continue
+        if pc in resumable and data == b"\x76":
+            observed_resumes.add(pc)
+            edges.append(("interrupt-resume", (pc+1)&0xffff))
+            unresolved = None
         owners.update((address, pc) for address in occupied)
         nodes.append({"address": pc, "size": len(data),
                       "edges": [{"kind": kind, "address": target} for kind, target in edges]})
         if unresolved:
             issues.append({"address": pc, "reason": unresolved})
         pending.extend(target for _, target in edges if target not in attempted)
+    if set(resumable)-observed_resumes:
+        raise ValueError("Reviewed HALT is not a reachable instruction boundary")
     return {"schema": "porttool.arcade-z80-flow/1", "cpu": cpu, "entry_points": entries,
-            "reviewed_tables": declared_tables,
+            "reviewed_tables": declared_tables, "reviewed_halt_resumes": sorted(observed_resumes),
             "instruction_count": len(nodes), "mapped_bytes": sum(mapped),
             "index_halves": index_halves, "image_sha256": entry[0]["sha256"],
             "reached_bytes": len(owners), "limit_reached": any(pc not in attempted for pc in pending),

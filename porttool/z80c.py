@@ -492,10 +492,11 @@ def _q_mask(instruction):
 
 def emit_z80(directory: Path, cpu: str, entries: list[int], output: Path,
              *, index_halves: bool = False, word_tables: list[tuple[int,int]] | None = None,
+             halt_resumes: list[int] | None = None,
              board_prefix: str | None = None, expected_sha256: str | None = None) -> dict:
     if board_prefix is not None and not re.fullmatch(r"porttool_board_[a-z][a-z0-9_]{0,15}", board_prefix):
         raise ValueError("Invalid Z80 board symbol prefix")
-    flow = inspect_z80(directory, cpu, entries, index_halves=index_halves, word_tables=word_tables)
+    flow = inspect_z80(directory, cpu, entries, index_halves=index_halves, word_tables=word_tables, halt_resumes=halt_resumes)
     memory = (directory / f"cpu-{cpu}.bin").read_bytes()
     if hashlib.sha256(memory).hexdigest() != flow["image_sha256"]:
         raise ValueError("Verified CPU image changed during C emission")
@@ -528,5 +529,5 @@ def emit_z80(directory: Path, cpu: str, entries: list[int], output: Path,
         f.write("".join(lines))
     return {"schema":"porttool.arcade-z80-startup-c/1", "cpu":cpu,
             "source_sha256":flow["image_sha256"], "index_halves":index_halves,"translated_sites":translated,
-            "reviewed_tables":flow["reviewed_tables"], "unsupported_sites":stops, "unresolved_flow":flow["unresolved"],
+            "reviewed_tables":flow["reviewed_tables"], "reviewed_halt_resumes":flow["reviewed_halt_resumes"], "unsupported_sites":stops, "unresolved_flow":flow["unresolved"],
             "complete":False, "compiled":False, "gameplay_verified":False}
