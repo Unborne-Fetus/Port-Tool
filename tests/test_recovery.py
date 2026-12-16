@@ -1,0 +1,91 @@
+"""Integration tests use real architecture compilers, then execute recovered C."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from porttool.projects import Workspace
+from porttool.operations import perform, resource_root
+from porttool.handoff import packet
+from fixtures import dol,n64
+
+DOL=os.environ.get("PORTTOOL_DOLRECOMP") or shutil.which("dolrecomp")
+N64=os.environ.get("PORTTOOL_N64RECOMP") or shutil.which("N64Recomp")
+EMCMAKE=os.environ.get("PORTTOOL_EMCMAKE") or shutil.which("emcmake")
+
+
+class RecoveryTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("cmake"),"CMake and a native C compiler are required")
+    def test_attached_runtime_builds_and_missing_artifacts_are_not_success(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);source=root/"input.dol";source.write_bytes(dol());p=Workspace(root/"work").create(source)
+            runtime=root/"runtime";runtime.mkdir();(runtime/"main.c").write_text('int main(void){return 0;}\n')
+            (runtime/"CMakeLists.txt").write_text('cmake_minimum_required(VERSION 3.20)\nproject(RuntimeCheck C)\nadd_executable(runtime_check main.c)\n')
+            artifact="Release/runtime_check.exe" if os.name=="nt" else "runtime_check"
+            settings={"source_dir":str(runtime),"native_target":"runtime_check","native_artifacts":[artifact]}
+            p.configure({"runtime":settings,"tools":{"cmake":shutil.which("cmake")}})
+            out=perform(p,"build",{"target":"native"});self.assertEqual(out["state"],"compiled")
+            subprocess.run([str(p.root/out["artifacts"][0]["path"])],check=True)
+            settings["native_artifacts"]=["missing-file"]
+            p.configure({"runtime":settings})
+            with self.assertRaisesRegex(RuntimeError,"declared output artifact is missing"):perform(p,"build",{"target":"native"})
+            self.assertEqual(len(p.report()["builds"]),1)
+
+    @unittest.skipUnless(EMCMAKE and shutil.which("cmake") and shutil.which("node"),"Activated Emscripten SDK, Node and CMake are required")
+    def test_attached_web_runtime_builds_real_wasm_and_executes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);source=root/"input.dol";source.write_bytes(dol());p=Workspace(root/"work").create(source)
+            runtime=root/"runtime";runtime.mkdir();(runtime/"main.c").write_text('int main(void){return 0;}\n')
+            (runtime/"CMakeLists.txt").write_text('cmake_minimum_required(VERSION 3.20)\nproject(WebRuntimeCheck C)\nadd_executable(runtime_check main.c)\n')
+            p.configure({"tools":{"cmake":shutil.which("cmake"),"emcmake":EMCMAKE},"runtime":{"source_dir":str(runtime),"web_target":"runtime_check","web_artifacts":["runtime_check.js","runtime_check.wasm"]}})
+            out=perform(p,"build",{"target":"web"});self.assertEqual(out["state"],"compiled")
+            js=p.root/next(a["path"] for a in out["artifacts"] if a["path"].endswith(".js"))
+            wasm=p.root/next(a["path"] for a in out["artifacts"] if a["path"].endswith(".wasm"))
+            self.assertEqual(wasm.read_bytes()[:4],b"\0asm")
+            subprocess.run([shutil.which("node"),str(js)],check=True,capture_output=True)
+
+    @unittest.skipUnless(DOL and shutil.which("cmake"),"Real DolRecomp and CMake are required")
+    def test_distinct_powerpc_programs_recover_compile_and_execute(self):
+        for entry,value in ((0x80003100,42),(0x80004200,79)):
+            with self.subTest(entry=entry),tempfile.TemporaryDirectory() as temp:
+                root=Path(temp);source=root/"input.dol";source.write_bytes(dol(entry,value))
+                p=Workspace(root/"work").create(source);p.configure({"tools":{"dolrecomp":DOL,"cmake":shutil.which("cmake")}})
+                recovery=perform(p,"recover");self.assertGreater(recovery["c_files"],0);self.assertEqual(recovery["fallback_sites"],0)
+                record=perform(p,"build",{"target":"cpu"});self.assertEqual(record["state"],"compiled");self.assertFalse(record["gameplay_verified"])
+                generated=p.root/recovery["directory"];support=generated.parent.parent/"support"
+                host=root/"host";host.mkdir()
+                (host/"main.c").write_text('#include "generated.h"\nint main(void){CPUState c;if(!cpu_init(&c))return 2;c.pc='+hex(entry)+';c.lr=0;if(!dolrecomp_call(&c,c.pc))return 3;int result=c.gpr[3]=='+str(value)+'?0:4;cpu_free(&c);return result;}\n')
+                cmake='cmake_minimum_required(VERSION 3.20)\nproject(CheckRecoveredCPU C)\nset(CMAKE_C_STANDARD 11)\n'
+                cmake+='file(GLOB_RECURSE GAME '+json.dumps(generated.as_posix()+"/*.c")+')\nadd_executable(check_cpu main.c ${GAME} '+json.dumps((support/"cpu/cpu.c").as_posix())+')\n'
+                cmake+='target_include_directories(check_cpu PRIVATE '+json.dumps(generated.as_posix())+' '+json.dumps(support.as_posix())+')\nif(UNIX)\ntarget_link_libraries(check_cpu m)\nendif()\n'
+                (host/"CMakeLists.txt").write_text(cmake)
+                for command in (["cmake","-S",str(host),"-B",str(root/"build")],["cmake","--build",str(root/"build"),"--config","Release","--parallel","2"]):
+                    subprocess.run(command,check=True,capture_output=True,text=True)
+                exe=next(f for f in (root/"build").rglob("check_cpu.exe" if os.name=="nt" else "check_cpu") if f.is_file())
+                subprocess.run([str(exe)],check=True,capture_output=True)
+                if os.environ.get("PORTTOOL_TEST_ARTIFACTS"):
+                    out=Path(os.environ["PORTTOOL_TEST_ARTIFACTS"]);out.mkdir(parents=True,exist_ok=True)
+                    # Add a concrete, reproduced integration issue to the successful CPU build.
+                    try:perform(p,"build",{"target":"native"})
+                    except ValueError:pass
+                    (out/"tested-handoff.porttool.json").write_text(json.dumps(packet(p),indent=2))
+                    from porttool.exchange import make_outgoing
+                    import hashlib
+                    content='int proposed_value(void) { return '+str(value)+'; }\n'
+                    exchange=make_outgoing(p,messages=[{"author":"user","text":"Help resolve the one runtime integration issue."}],files=[{"path":"native/sample.c","content":content,"sha256":hashlib.sha256(content.encode()).hexdigest()}])
+                    (out/"tested-exchange.porttool.json").write_text(json.dumps(exchange,indent=2))
+                    (out/"synthetic-source.dol").write_bytes(source.read_bytes())
+
+    @unittest.skipUnless(N64,"Real N64Recomp is required")
+    def test_n64_rom_and_explicit_map_recover_c(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);source=root/"input.v64";source.write_bytes(n64("v64"))
+            symbols=root/"symbols.toml";symbols.write_text('[[section]]\nname = ".text"\nrom = 0x1000\nvram = 0x80000400\nsize = 12\nfunctions = [{name = "entry", vram = 0x80000400, size = 12}]\n')
+            p=Workspace(root/"work").create(source);p.configure({"tools":{"N64Recomp":N64},"symbols_file":str(symbols)})
+            out=perform(p,"recover");self.assertEqual(out["backend"],"n64recomp");self.assertGreater(out["c_files"],0)
+            sources="\n".join(f.read_text() for f in (p.root/out["directory"]).rglob("*.c"))
+            self.assertIn("ctx->r2",sources);self.assertIn("ADD32",sources)
+
+if __name__=="__main__":unittest.main()

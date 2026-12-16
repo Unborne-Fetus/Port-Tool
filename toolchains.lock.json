@@ -1,0 +1,12 @@
+{
+  "dolrecomp": {
+    "repository": "https://github.com/ExpansionPak/DolRecomp.git",
+    "revision": "02e27aca1c408cfcb2a4079a3a5b5ab3ae39d340",
+    "target": "dolrecomp"
+  },
+  "n64recomp": {
+    "repository": "https://github.com/N64Recomp/N64Recomp.git",
+    "revision": "598ce2080004a5672d604dceadbda436045307b7",
+    "target": "N64RecompCLI"
+  }
+}

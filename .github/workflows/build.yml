@@ -1,0 +1,113 @@
+name: Test and package Port Tool
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: port-tool-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  local-tool-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python -m pip install -e .
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .cache/toolchains
+            toolchains
+          key: port-tool-compilers-${{ runner.os }}-${{ hashFiles('toolchains.lock.json', 'scripts/build_toolchains.py') }}
+      - run: python scripts/build_toolchains.py
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '4.0.19'
+          actions-cache-folder: emsdk-cache
+      - name: Analyze formats and execute independently recovered programs
+        env:
+          PORTTOOL_DOLRECOMP: ${{ github.workspace }}/toolchains/bin/dolrecomp
+          PORTTOOL_N64RECOMP: ${{ github.workspace }}/toolchains/bin/N64Recomp
+          PORTTOOL_TEST_ARTIFACTS: ${{ github.workspace }}/test-results
+        run: python -m unittest discover -s tests -v
+      - name: Verify the local-to-Site handoff and independent ZIP extraction
+        run: node --test tests/site-handoff.test.mjs
+      - run: node --test tests/site-exchange.test.mjs
+      - run: python tests/verify_exchange_return.py
+      - run: node --check web/app.js
+      - run: node --check site/web/app.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Port-Tool-Linux-Checks
+          path: test-results/
+  windows:
+    needs: local-tool-checks
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python -m pip install -e . pyinstaller==6.16.0 playwright==1.66.0
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .cache/toolchains
+            toolchains
+          key: port-tool-compilers-${{ runner.os }}-${{ hashFiles('toolchains.lock.json', 'scripts/build_toolchains.py') }}
+      - run: python scripts/build_toolchains.py
+      - name: Test real Windows source recovery and native execution
+        env:
+          PORTTOOL_DOLRECOMP: ${{ github.workspace }}\toolchains\bin\dolrecomp.exe
+          PORTTOOL_N64RECOMP: ${{ github.workspace }}\toolchains\bin\N64Recomp.exe
+          PORTTOOL_TEST_ARTIFACTS: ${{ github.workspace }}\test-results
+        run: python -m unittest discover -s tests -v
+      - name: Freeze portable desktop tool
+        run: python -m PyInstaller --noconfirm --clean --onedir --name PortTool --add-data "web;web" --add-data "site/web/handoff.mjs;site/web" --add-data "site/web/exchange.mjs;site/web" --add-data "toolchains;toolchains" --collect-all capstone desktop.py
+      - name: Test actual desktop app and exported handoff in Edge
+        run: python tests/windows_desktop.py
+      - name: Check the desktop handoff with the Site's file generator
+        env:
+          PORTTOOL_HANDOFF_FIXTURE: test-results/windows/tested-handoff.porttool.json
+        run: node --test tests/site-handoff.test.mjs
+      - name: Verify selected files and messages from the frozen application
+        env:
+          PORTTOOL_EXCHANGE_FIXTURE: test-results/windows/tested-exchange.porttool.json
+          PORTTOOL_RETURN_OUTPUT: test-results/windows/returned.exchange.porttool.json
+        run: node --test tests/site-exchange.test.mjs
+      - name: Package download
+        shell: pwsh
+        run: |
+          Copy-Item README.md,CREDITS.md,LICENSE dist/PortTool/
+          Compress-Archive -Path dist/PortTool/* -DestinationPath dist/PortTool-Windows-x64.zip
+          $digest = (Get-FileHash dist/PortTool-Windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$digest  PortTool-Windows-x64.zip" | Set-Content dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Port-Tool-Windows-Checks
+          path: test-results/windows/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Port-Tool-Windows-x64
+          path: |
+            dist/PortTool-Windows-x64.zip
+            dist/SHA256SUMS.txt
+      - name: Publish tested portable tool
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $version = "v0.1.0-alpha.${{ github.run_number }}"
+          gh release create $version dist/PortTool-Windows-x64.zip dist/SHA256SUMS.txt --target "$env:GITHUB_SHA" --prerelease --title "Port Tool $version" --notes-file RELEASE_NOTES.md

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "port-tool"
+version = "0.1.0"
+description = "A local reverse-engineering workbench with a ChatGPT companion"
+requires-python = ">=3.11"
+dependencies = ["capstone==5.0.7"]
+
+[project.scripts]
+porttool = "porttool.cli:main"
+
+[tool.setuptools]
+packages = ["porttool"]
+
+[tool.setuptools.data-files]
+"share/porttool/web" = ["web/index.html", "web/style.css", "web/app.js"]
+"share/porttool/site/web" = ["site/web/handoff.mjs", "site/web/exchange.mjs"]

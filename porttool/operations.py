@@ -1,0 +1,227 @@
+"""Typed local actions. Reports and downloaded tasks cannot supply shell commands."""
+from __future__ import annotations
+from datetime import datetime, timezone
+from pathlib import Path
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import uuid
+import zipfile
+from .analysis import analyze
+from .formats import canonical_n64, sha256, safe_member
+from .projects import write_json
+
+
+def resource_root():
+    root=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
+    installed=Path(sys.prefix)/"share/porttool"
+    return installed if not (root/"web").is_dir() and (installed/"web").is_dir() else root
+
+
+def find_tool(name, settings):
+    configured=settings.get("tools",{}).get(name)
+    if configured:
+        path=Path(configured).expanduser().resolve()
+        if not path.is_file(): raise ValueError(f"Configured {name} was not found: {path}")
+        return str(path)
+    suffix=".exe" if os.name=="nt" else ""
+    for root in [resource_root()/"toolchains/bin",Path(sys.executable).parent/"toolchains/bin"]:
+        path=root/(name+suffix)
+        if path.is_file(): return str(path)
+    path=shutil.which(name)
+    if path: return path
+    raise ValueError(f"{name} is not installed. Use the bundled Windows package or configure its executable under Tools.")
+
+
+def run(args, cwd, log):
+    log("Command: "+json.dumps([str(a) for a in args]))
+    with subprocess.Popen([str(a) for a in args],cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",shell=False,
+                          creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0) as process:
+        for line in process.stdout: log(line.rstrip())
+        if process.wait(): raise RuntimeError(f"Command failed with exit code {process.returncode}. See the action log.")
+
+
+def verify_source(project):
+    settings=project.settings();source=Path(settings["source_path"])
+    if sha256(source)!=project.report()["source"]["sha256"]: raise ValueError("The source changed. Analyze it as a new input before running this action.")
+    return source,settings
+
+
+def _copy_range(source,dest,offset,size):
+    with Path(source).open("rb") as f,Path(dest).open("xb") as out:
+        f.seek(offset);remaining=size
+        while remaining:
+            data=f.read(min(remaining,1024*1024))
+            if not data: raise ValueError("Source ended during extraction")
+            out.write(data);remaining-=len(data)
+
+
+def _dol_input(source, report, directory):
+    image=report["image"]
+    if image["format"]=="dol": return source
+    if image["format"]!="gamecube-disc": raise ValueError("DolRecomp recovery currently accepts a DOL or an uncompressed GameCube disc")
+    base=image["metadata"]["dol_offset"]
+    end=max(s["offset"]+s["size"] for s in image["segments"] if s["size"])
+    dest=directory/"main.dol";_copy_range(source,dest,base,end-base);return dest
+
+
+def _audit(directory):
+    cfiles=list(directory.rglob("*.c"));fallbacks=[];smc=[]
+    for path in cfiles:
+        text=path.read_text(encoding="utf-8",errors="replace")
+        for number,line in enumerate(text.splitlines(),1):
+            if re.search(r"\b(?:ppc_exec_fallback|cpu_ppc_exec_fallback|RECOMP_FUNC_NOT_FOUND)\s*\(",line):
+                fallbacks.append({"file":str(path.relative_to(directory)),"line":number,"code":line.strip()[:300]})
+    for path in directory.rglob("*smc*.txt"):
+        smc+=path.read_text(encoding="utf-8",errors="replace").splitlines()[:1000]
+    audit={"c_files":len(cfiles),"fallback_sites":len(fallbacks),"sites":fallbacks[:2000],"self_modifying_code_notes":smc[:1000],
+           "scope":"Generated-source audit. No CPU interpreter is supplied. Runtime hooks and executable coverage still require review."}
+    write_json(directory/"porttool-audit.json",audit);return audit
+
+
+def recover(project, options, log):
+    source,settings=verify_source(project);report=project.report();image=report["image"]
+    run_id=uuid.uuid4().hex[:12];stage=project.root/"recovery"/run_id;stage.mkdir(parents=True)
+    fmt=image["format"]
+    if fmt in ("dol","gamecube-disc"):
+        tool=find_tool("dolrecomp",settings);input_file=_dol_input(source,report,stage)
+        cpu="broadway" if settings.get("platform")=="wii" else "gekko"
+        run([tool,"--gamecube","--cpu",cpu,"--game-id",image["metadata"].get("disc_id","PORT00"),"-j2",str(input_file),str(stage/"output")],stage,log)
+        generated=stage/"output"/"generated"
+        if not generated.exists(): generated=stage/"output"
+        runtime=resource_root()/"toolchains/runtime/dolrecomp"
+        if runtime.is_dir():
+            shutil.copytree(runtime,stage/"support",dirs_exist_ok=True)
+        backend="dolrecomp"
+    elif fmt=="n64-rom" or fmt.startswith("elf") and image["architecture"]=="mips":
+        if fmt!="n64-rom" and settings.get("platform")!="n64":
+            raise ValueError("A MIPS ELF does not identify a console. Set platform to n64 only for an N64-compatible executable.")
+        tool=find_tool("N64Recomp",settings);generated=stage/"output"
+        config="[input]\nfunctions_per_output_file = 50\noutput_func_path = "+json.dumps(str(generated))+"\n"
+        if fmt=="n64-rom":
+            symbol=Path(settings.get("symbols_file", "")).expanduser()
+            if not settings.get("symbols_file") or not symbol.is_file(): raise ValueError("Provide a reviewed function/symbol TOML in project settings. The ROM header does not supply function boundaries.")
+            canonical=stage/"input.z64"
+            with source.open("rb") as src,canonical.open("xb") as dest:
+                for chunk in iter(lambda:src.read(1024*1024),b""):dest.write(canonical_n64(chunk,image["metadata"]["byte_order"]))
+            config+="entrypoint = "+hex(image["entry"])+"\nrom_file_path = "+json.dumps(str(canonical))+"\nsymbols_file_path = "+json.dumps(str(symbol.resolve()))+"\n"
+        else: config+="elf_path = "+json.dumps(str(source))+"\n"
+        conf=stage/"recompile.toml";conf.write_text(config,encoding="utf-8");run([tool,str(conf)],stage,log);backend="n64recomp"
+    else:
+        raise ValueError("This input has analysis support but no C recovery backend yet. Extract its executable or implement an architecture backend; no emulator fallback will be used.")
+    audit=_audit(generated)
+    if not audit["c_files"]: raise RuntimeError("The recompiler did not produce C source")
+    files=[{"path":str(p.relative_to(project.root)),"size":p.stat().st_size,"sha256":sha256(p)} for p in generated.rglob("*") if p.is_file()]
+    write_json(stage/"files.json",files)
+    report["recovery"]={"backend":backend,"directory":str(generated.relative_to(project.root)),"run_id":run_id,"c_files":audit["c_files"],"fallback_sites":audit["fallback_sites"],"manifest":str((stage/"files.json").relative_to(project.root)),"artifact_count":len(files),"playable":False}
+    report["stages"][2]["state"]="complete"
+    if audit["fallback_sites"]:
+        report["blockers"]=[b for b in report["blockers"] if b["id"]!="cpu-lowering"]
+        report["blockers"].insert(0,{"id":"cpu-lowering","title":"Resolve generated CPU fallback sites","detail":f"The source audit found {audit['fallback_sites']} sites. Implement static semantics or host services and audit again. No interpreter fallback is enabled.","status":"open","severity":"blocking"})
+    project.save(report);return report["recovery"]
+
+
+def build(project, options, log):
+    _,settings=verify_source(project);report=project.report();target=options.get("target","native")
+    if target not in ("native","web","cpu"): raise ValueError("Target must be native, web, or cpu")
+    stage=project.root/"builds"/(target+"-"+uuid.uuid4().hex[:10]);stage.mkdir(parents=True)
+    toolchain_args=[]
+    if target=="cpu":
+        recovery=report.get("recovery")
+        if not recovery or recovery["backend"]!="dolrecomp": raise ValueError("Recover PowerPC C first, or attach a full runtime project to build this architecture")
+        generated=project.root/recovery["directory"];support=generated.parent.parent/"support"
+        if not (support/"cpu/cpu.c").is_file(): raise ValueError("CPU support headers are missing. Use the complete package or run scripts/build_toolchains.py.")
+        src=stage/"source";src.mkdir()
+        text='cmake_minimum_required(VERSION 3.20)\nproject(PortToolCPU C)\nset(CMAKE_C_STANDARD 11)\n'
+        text+='file(GLOB_RECURSE GAME_SOURCES CONFIGURE_DEPENDS '+json.dumps(generated.as_posix()+"/*.c")+')\n'
+        text+='add_library(recovered_cpu STATIC ${GAME_SOURCES} '+json.dumps((support/"cpu/cpu.c").as_posix())+')\n'
+        text+='target_include_directories(recovered_cpu PUBLIC '+json.dumps(generated.as_posix())+' '+json.dumps(support.as_posix())+')\n'
+        (src/"CMakeLists.txt").write_text(text,encoding="utf-8");build_target="recovered_cpu";artifacts=[]
+    else:
+        runtime=settings.get("runtime",{});src=Path(runtime.get("source_dir", ""))
+        if not runtime.get("source_dir") or not (src/"CMakeLists.txt").is_file():
+            raise ValueError("Attach a CMake runtime project in Build settings. Recovered CPU code alone is not a playable Windows/web port.")
+        src=src.resolve();build_target=runtime.get(target+"_target","");artifacts=runtime.get(target+"_artifacts",[])
+        if not isinstance(artifacts,list) or not artifacts: raise ValueError("List the target's output files relative to its build directory before building")
+        for path in artifacts: safe_member(path)
+        if target=="web":
+            emcmake=Path(find_tool("emcmake",settings))
+            toolchain=emcmake.parent/"cmake/Modules/Platform/Emscripten.cmake"
+            if not toolchain.is_file():raise ValueError("The configured emcmake path must belong to an installed, activated Emscripten SDK")
+            toolchain_args=["-DCMAKE_TOOLCHAIN_FILE="+str(toolchain)]
+    build_dir=stage/"output"
+    cmake=find_tool("cmake",settings)
+    run([cmake,"-S",str(src),"-B",str(build_dir),"-DCMAKE_BUILD_TYPE=Release"]+toolchain_args,stage,log)
+    command=[cmake,"--build",str(build_dir),"--config","Release","--parallel","2"]
+    if build_target: command += ["--target",build_target]
+    run(command,stage,log)
+    if target=="cpu":
+        output=[p for p in build_dir.rglob("*") if p.is_file() and p.suffix in (".a",".lib")]
+    else:
+        output=[build_dir/p for p in artifacts]
+        if any(not p.is_file() for p in output): raise RuntimeError("Build completed, but a declared output artifact is missing")
+    if not output: raise RuntimeError("The compiler did not produce the declared target")
+    record={"id":stage.name,"target":target,"state":"compiled","gameplay_verified":False,"created_at":datetime.now(timezone.utc).isoformat(),
+            "artifacts":[{"path":str(p.relative_to(project.root)),"sha256":sha256(p),"size":p.stat().st_size} for p in output]}
+    write_json(stage/"result.json",record);report["builds"].append(record);project.save(report);return record
+
+
+def export_assets(project, options, log):
+    source,_=verify_source(project);report=project.report();assets=report["image"].get("assets",[])
+    if report["image"]["format"]!="gamecube-disc": raise ValueError("Direct asset extraction currently requires an uncompressed GameCube disc; executable sections remain available in the code map")
+    root=project.root/"assets"/uuid.uuid4().hex[:12];root.mkdir(parents=True);manifest=[]
+    for entry in assets:
+        rel=safe_member(entry["path"]);dest=root/str(rel);dest.parent.mkdir(parents=True,exist_ok=True)
+        _copy_range(source,dest,entry["offset"],entry["size"])
+        manifest.append({"path":entry["path"],"size":entry["size"],"sha256":sha256(dest)})
+    write_json(root/"porttool-assets.json",manifest);log(f"Extracted {len(manifest)} files")
+    return {"directory":str(root.relative_to(project.root)),"files":len(manifest)}
+
+
+def _perform(project, action, options=None, log=lambda _:None):
+    options=options or {}
+    if action=="analyze":
+        source,_=verify_source(project);old=project.report();fresh=analyze(source,old["name"],log=log)
+        for key in ("recovery","builds","receipts"):fresh[key]=old.get(key,fresh[key])
+        project.save(fresh);return {"analyzed":True,"project_id":fresh["id"]}
+    if action=="recover":return recover(project,options,log)
+    if action=="build":return build(project,options,log)
+    if action=="assets":return export_assets(project,options,log)
+    if action=="audit":
+        r=project.report().get("recovery")
+        if not r: raise ValueError("Recover source before auditing it")
+        return _audit(project.root/r["directory"])
+    raise ValueError("Unsupported local task kind")
+
+
+def perform(project, action, options=None, log=lambda _:None):
+    try:
+        result=_perform(project,action,options,log)
+        state={"kind":action,"state":"succeeded","created_at":datetime.now(timezone.utc).isoformat()}
+        if action=="build":state["target"]=(options or {}).get("target","native")
+    except Exception as error:
+        report=project.report();state={"kind":action,"state":"failed","error":str(error),"created_at":datetime.now(timezone.utc).isoformat()}
+        if action=="build":state["target"]=(options or {}).get("target","native")
+        report["last_action"]=state;project.save(report)
+        raise
+    report=project.report();report["last_action"]=state;project.save(report)
+    return result
+
+
+def run_task(project, task, log=lambda _:None):
+    report=project.report()
+    if task.get("schema")!="porttool.task/1" or task.get("project_id")!=report["id"] or task.get("source_sha256")!=report["source"]["sha256"]:
+        raise ValueError("This task does not match the project's ID and source checksum")
+    kind=task.get("kind");params=task.get("parameters",{})
+    if not isinstance(params,dict) or set(params)-{"target"}: raise ValueError("A downloaded task may select only a typed action and build target; local tool/runtime settings stay under local control")
+    try:
+        result=perform(project,kind,params,log);state="succeeded";error=None
+    except Exception as exc:
+        result=None;state="failed";error=str(exc)
+    receipt={"task_id":task.get("id"),"source_sha256":report["source"]["sha256"],"kind":kind,"state":state,"result":result,"error":error,"created_at":datetime.now(timezone.utc).isoformat()}
+    report=project.report();report.setdefault("receipts",[]).append(receipt);project.save(report)
+    if error:raise RuntimeError(error)
+    return receipt

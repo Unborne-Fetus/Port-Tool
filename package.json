@@ -1,0 +1,8 @@
+{
+  "name": "port-tool-checks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:handoff": "node --test tests/site-handoff.test.mjs && node --test tests/site-exchange.test.mjs"
+  }
+}

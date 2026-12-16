@@ -1,0 +1,133 @@
+# Port Tool
+
+[Windows downloads](https://github.com/Unborne-Fetus/Port-Tool/releases) · [Chat handoff companion](https://port-tool.r4f86c2gzg.chatgpt.site)
+
+Port Tool is a local reverse-engineering and porting workbench for unfamiliar
+games. It selects formats and CPU backends rather than looking up game titles.
+The local tool handles analysis, source recovery and builds. The companion Site
+turns **one issue** into a prompt and a small set of files for a fresh regular
+ChatGPT chat, Codex, or Code Bot. Automatic chat control is not required.
+
+## Start on Windows
+
+Download the portable ZIP, extract the entire folder, and open **PortTool.exe**.
+It opens a workbench in your browser and runs on your own computer. Python,
+Capstone, DolRecomp, and N64Recomp are bundled. No OpenAI API key is needed.
+
+Choose a game file, review its code map and blockers, then recover source or
+configure a runtime project. Native compilation requires CMake and a C/C++
+toolchain. Web compilation additionally requires an installed, activated
+Emscripten SDK. Their executable paths can be set under **Local tools and runtime
+settings**. Analysis and source recovery do not need those build SDKs.
+
+The browser UI copies its selected input into the local workspace. The CLI can
+analyze an existing file in place. The default workspace is
+`%LOCALAPPDATA%/PortTool/projects` on Windows. Nothing automatically uploads the
+input, extracted strings, saves, environment, settings, or logs.
+
+## Supported work today
+
+| Work | Support |
+| --- | --- |
+| Header/load-map analysis | N64 z64/v64/n64, DOL, GameCube disc, ELF32/64, PE32/64 |
+| Instruction sampling | MIPS, PowerPC, x86/x64, ARM, AArch64, RISC-V through Capstone |
+| Outer containers | ZIP inventory and safe member extraction; RVZ identification |
+| Editable C recovery | DOL/GameCube disc through DolRecomp; N64 ROM with reviewed function TOML or suitable symbol-bearing MIPS ELF through N64Recomp |
+| Compilation | Recovered PowerPC CPU static library; attached native/web CMake runtime projects |
+| Assets | File-table extraction from uncompressed GameCube discs |
+| Chat handoff | Build status, one known issue, local file path references, exact repro and test steps |
+
+This is an early workbench, not an automatic compatibility guarantee. A new game
+can still need work on executable coverage, overlays, compression, graphics,
+audio, input, timing and storage. CPU source recovery is distinct from a playable
+port. Unsupported recovery stops explicitly; this tool supplies no CPU
+interpreter or dynamic CPU fallback. PE host architecture does not establish the
+architecture of a retro game embedded inside that executable.
+
+## One end-to-end, two-way exchange
+
+1. Analyze and build locally. Failed actions and compiled artifact hashes appear
+   in the project report. A compiled CPU library remains labeled as a CPU library.
+2. Choose **Prepare handoff**. Review one actual issue, its observed and expected
+   behavior, relevant paths, exact repro steps and exact tests. Optionally add a
+   message and explicitly select up to eight small UTF-8 source or patch files.
+3. Export `exchange.porttool.json`. The packet contains the metadata, messages,
+   and text files you selected. ROMs, saves, credentials, unselected files, local
+   settings, sampled ROM text and complete logs are excluded. Selected text files
+   are checked for unsupported types, binary data and common credential patterns.
+4. Import it into the existing [private companion Site](https://port-tool.r4f86c2gzg.chatgpt.site).
+   It processes the packet in your browser. The chat bundle contains five core
+   files: `START_HERE.md`, `BUILD_STATUS.json`, `KNOWN_ISSUE.md`,
+   `REPRO_AND_TESTS.md`, and `FILE_PATHS.json`. Selected messages and source files
+   are included separately when present.
+5. Copy the prompt or download the ZIP for a fresh regular chat or coding agent.
+   Code Bot handles the ChatGPT-side workflow. No automatic chat control is needed.
+6. In the Site's **Send a reply for review** panel, paste a message and select the
+   response files or proposed patches. Download `return.porttool.json`.
+7. In the local **Review inbox**, import that return packet. Its project ID,
+   source checksum, file checksums and review-only policy are checked. Files go
+   into a separate local inbox. **No patch is applied and no returned file is
+   executed.** Download individual files for review using **Download for review**.
+
+The exchange is explicit and file-based in both directions. The Site has no
+upload API, database, chat automation or API-key setup. It reads chosen packets
+in the browser and creates downloads. ROMs, saves and credentials stay local.
+Each selected text file is limited to 256 KiB; total selected contents are
+limited to 2 MiB. Review the selection and message text before sharing.
+`handoff.porttool.json` remains supported for metadata-only exports.
+
+## CLI and development
+
+```sh
+python -m pip install -e .
+python -m porttool analyze /path/to/game.dol
+python -m porttool list
+python -m porttool recover PROJECT_ID
+python -m porttool build PROJECT_ID --target cpu
+python -m porttool handoff PROJECT_ID --output handoff.porttool.json
+python -m porttool exchange-export PROJECT_ID --message "Review this issue" --file src/runtime.c --output exchange.porttool.json
+python -m porttool review-import PROJECT_ID return.porttool.json
+python -m porttool reviews PROJECT_ID
+python -m porttool serve
+```
+
+Global `--workspace /path/to/workspace` goes before the subcommand. Configure
+tool/runtime paths with `configure PROJECT_ID config.json`. The portable EXE
+accepts the same subcommands. A native/web CMake runtime configuration is:
+
+```json
+{
+  "tools": {"cmake": "C:/Tools/CMake/bin/cmake.exe"},
+  "runtime": {
+    "source_dir": "C:/Projects/MyPort",
+    "native_target": "MyGame",
+    "native_artifacts": ["Release/MyGame.exe"],
+    "web_target": "MyGame",
+    "web_artifacts": ["MyGame.js", "MyGame.wasm"]
+  }
+}
+```
+
+Artifacts use forward-slash paths relative to that build's output directory.
+An output must exist before it is recorded as compiled. Game data must be packed
+by the runtime project when making a self-contained game distribution.
+
+Build architecture compilers with `python scripts/build_toolchains.py`. Pins are
+in `toolchains.lock.json`. No game-specific patches or function addresses are
+embedded in these backends. New architecture backends belong in the format,
+analysis and operation layers rather than a game-name whitelist.
+
+Run `python -m unittest discover -s tests -v`. Real compiler integration checks
+use `PORTTOOL_DOLRECOMP`, `PORTTOOL_N64RECOMP`, and
+`PORTTOOL_TEST_ARTIFACTS=test-results`; then run
+`node --test tests/site-handoff.test.mjs`. The integration suite independently
+recovers and executes two PowerPC test programs, recovers MIPS C, reproduces the
+missing-runtime build error, and passes that handoff through the Site's generator
+and an independent ZIP reader. The Site creates a return message/patch packet
+which the Python importer validates into a review-only inbox without running a
+subprocess or modifying the source. Windows CI also exercises the actual frozen
+app, selected-file export, review import and patch download in Edge. Tests use original synthetic programs, not ROMs
+or saves from commercial games.
+
+All work stays on `main`. The Site source is under `site/`; its existing project
+ID is preserved. `scripts/stage_site.py` copies only its static HTML/CSS/JS.
