@@ -73,7 +73,7 @@ def _audit(directory):
     for path in cfiles:
         text=path.read_text(encoding="utf-8",errors="replace")
         for number,line in enumerate(text.splitlines(),1):
-            if re.search(r"\b(?:ppc_exec_fallback|cpu_ppc_exec_fallback|RECOMP_FUNC_NOT_FOUND)\s*\(",line):
+            if re.search(r"\b(?:ppc_fallback_instruction|ppc_exec_fallback|cpu_ppc_exec_fallback|RECOMP_FUNC_NOT_FOUND)\s*\(",line):
                 fallbacks.append({"file":str(path.relative_to(directory)),"line":number,"code":line.strip()[:300]})
     for path in directory.rglob("*smc*.txt"):
         smc+=path.read_text(encoding="utf-8",errors="replace").splitlines()[:1000]
@@ -191,9 +191,17 @@ def _perform(project, action, options=None, log=lambda _:None):
     if action=="build":return build(project,options,log)
     if action=="assets":return export_assets(project,options,log)
     if action=="audit":
-        r=project.report().get("recovery")
+        report=project.report();r=report.get("recovery")
         if not r: raise ValueError("Recover source before auditing it")
-        return _audit(project.root/r["directory"])
+        result=_audit(project.root/r["directory"])
+        r["fallback_sites"]=result["fallback_sites"];r["c_files"]=result["c_files"]
+        blocker=next((b for b in report["blockers"] if b["id"]=="cpu-lowering"),None)
+        if blocker:
+            blocker["status"]="open" if result["fallback_sites"] else "resolved"
+            blocker["detail"]=f"Latest source audit found {result['fallback_sites']} generic CPU fallback sites. Native service hooks and runtime behavior still require validation."
+        elif result["fallback_sites"]:
+            report["blockers"].insert(0,{"id":"cpu-lowering","title":"Resolve generated CPU fallback sites","detail":f"Latest audit found {result['fallback_sites']} unresolved sites; no interpreter fallback is supplied.","status":"open","severity":"blocking"})
+        project.save(report);return result
     raise ValueError("Unsupported local task kind")
 
 

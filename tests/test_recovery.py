@@ -17,6 +17,16 @@ EMCMAKE=os.environ.get("PORTTOOL_EMCMAKE") or shutil.which("emcmake")
 
 
 class RecoveryTests(unittest.TestCase):
+    @unittest.skipUnless(DOL,"Real DolRecomp is required")
+    def test_unresolved_system_register_lowering_is_reported(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);source=root/"service.dol";data=bytearray(dol())
+            data[0x100:0x104]=bytes.fromhex("7c70faa6")  # mfspr r3,HID0
+            source.write_bytes(data);p=Workspace(root/"work").create(source);p.configure({"tools":{"dolrecomp":DOL}})
+            recovered=perform(p,"recover");self.assertGreaterEqual(recovered["fallback_sites"],1)
+            self.assertTrue(any(b["id"]=="cpu-lowering" and b["status"]=="open" for b in p.report()["blockers"]))
+            audit=perform(p,"audit");self.assertEqual(p.report()["recovery"]["fallback_sites"],audit["fallback_sites"])
+
     @unittest.skipUnless(shutil.which("cmake"),"CMake and a native C compiler are required")
     def test_attached_runtime_builds_and_missing_artifacts_are_not_success(self):
         with tempfile.TemporaryDirectory() as temp:
