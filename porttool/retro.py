@@ -4,8 +4,8 @@ from __future__ import annotations
 # Names are scope, not a compatibility list. Only title-specific test receipts
 # can prove gameplay, not a general capability row or recognized container.
 PLATFORMS = (
-    ("gb", "Game Boy", "experimental", "Fixed-cartridge static startup subset; no full video, audio, or mapper runtime."),
-    ("gbc", "Game Boy Color", "experimental", "Fixed-cartridge static startup subset; no full CGB runtime."),
+    ("gb", "Game Boy", "experimental", "Fixed-cartridge background tile browser homebrew verified; no full video, audio, or mapper runtime."),
+    ("gbc", "Game Boy Color", "experimental", "Fixed-cartridge browser homebrew verified with guest RGB555 colors; no full CGB runtime."),
     ("gba", "Game Boy Advance", "experimental", "Mode 3 direct ARM browser homebrew verified. Thumb, audio, saves and broad graphics remain open."),
     ("snes", "Super Nintendo", "experimental", "One-bank LoROM browser homebrew verified with guest sprites and controls; no full SNES runtime."),
     ("sms", "Master System", "experimental", "Fixed linear cartridge homebrew verified with controller, Mode 4 graphics and audio; no broad mapper coverage."),
@@ -15,7 +15,7 @@ PLATFORMS = (
     ("sega-32x", "Sega 32X", "identification", "Recognized cartridge hardware ID; both SH-2 cores and the 68000 bootstrap need separate recovery."),
     ("saturn", "Sega Saturn", "identification", "Recognized data-track boot header; SH-2 recovery, graphics and runtime remain open."),
     ("dreamcast", "Sega Dreamcast", "identification", "Recognized data-track boot header; SH-4 recovery and PowerVR/audio services remain open."),
-    ("ps1", "PlayStation", "experimental", "PS-X EXE and supported discs; audited static arithmetic leaf proof only."),
+    ("ps1", "PlayStation", "experimental", "PS-X EXE and disc evidence; native controller/rectangle callback proof, not boot or gameplay."),
     ("ps2", "PlayStation 2", "identification", "R5900 ELF or explicit disc boot config; EE/IOP and graphics runtime remain open."),
     ("psp", "PlayStation Portable", "identification", "Typed PSP executables and UMDs; loader, Allegrex and firmware services remain open."),
     ("pce", "PC Engine / TurboGrafx-16", "external proof", "Headless authored HuCard ran with a separate strict static SDK. No built-in runtime or gameplay."),

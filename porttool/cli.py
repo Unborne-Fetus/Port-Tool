@@ -58,8 +58,9 @@ def main(argv=None):
     p=commands.add_parser("inspect-switch");p.add_argument("input",type=Path);p.add_argument("--symbols",type=Path,required=True);p.add_argument("--entry",action="append",default=[])
     p=commands.add_parser("recompile-switch");p.add_argument("input",type=Path);p.add_argument("--symbols",type=Path,required=True);p.add_argument("--output",type=Path,required=True);p.add_argument("--entry",action="append",default=[])
     p=commands.add_parser("build-switch");p.add_argument("directory",type=Path);p.add_argument("--target",choices=["windows","headless","web"],default="windows");p.add_argument("--compiler")
-    for name in ("recover-gb-startup", "recover-ps1-leaf", "build-snes-bootstrap", "build-gba-mode3"):
+    for name in ("recover-gb-startup", "recover-ps1-leaf", "build-snes-bootstrap", "build-gba-mode3", "recover-ps1-frame"):
         p=commands.add_parser(name);p.add_argument("input",type=Path);p.add_argument("output",type=Path)
+    p=commands.add_parser("build-gb-web");p.add_argument("input",type=Path);p.add_argument("output",type=Path);p.add_argument("--compiler",default="zig")
     p=commands.add_parser("serve");p.add_argument("--port",type=int,default=0);p.add_argument("--no-open",action="store_true")
     args=parser.parse_args(argv);log=lambda line:print(line,file=sys.stderr,flush=True)
     try:
@@ -82,17 +83,22 @@ def main(argv=None):
                 source,result=emit_startup(f.read(32769))
             with args.output.open("x",encoding="utf-8",newline="\n") as f:
                 f.write(source)
-        elif args.command=="recover-ps1-leaf":
+        elif args.command in ("recover-ps1-leaf","recover-ps1-frame"):
             from .sony_retro import recover_ps1_leaf_c
+            from .ps1_frame import recover_ps1_frame_c
             from hashlib import sha256
             with args.input.open("rb") as f:
                 data=f.read(8 * 1024 * 1024 + 1)
             if len(data)>8 * 1024 * 1024:
                 raise ValueError("PS1 leaf proof accepts images up to 8 MiB")
-            source=recover_ps1_leaf_c(data)
+            frame=args.command=="recover-ps1-frame"
+            source=(recover_ps1_frame_c if frame else recover_ps1_leaf_c)(data)
             with args.output.open("x",encoding="utf-8",newline="\n") as f:
                 f.write(source)
-            result={"source_sha256":sha256(data).hexdigest(),"scope":"bounded PS1 arithmetic leaf","gameplay_verified":False}
+            result={"source_sha256":sha256(data).hexdigest(),"scope":"bounded PS1 MMIO callback" if frame else "bounded PS1 arithmetic leaf","gameplay_verified":False}
+        elif args.command=="build-gb-web":
+            from .sm83web import build_browser
+            result=build_browser(args.input,args.output,args.compiler)
         elif args.command=="build-gba-mode3":
             from .arm7frame import build_web
             result=build_web(args.input,args.output)

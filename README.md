@@ -54,6 +54,9 @@ title-specific test receipt can establish actual gameplay for a given build.
 - `porttool build-sega8`: strict static Master System and Game Gear builds for
   reviewed unbanked cartridges. Authored demo ROMs verified input, video, and audio.
   See the [Sega 8-bit build notes](porttool/templates/sega8/README.md).
+- `porttool build-gb-web input.gb new-output.html --compiler zig`: fixed
+  32 KiB GB/GBC background-tile browser player with arrows; no sprites,
+  audio, saves or banking. A Wasm-capable Clang can be used in place of Zig.
 - `porttool recover-gb-startup input.gb startup.c`: reviewed fixed-cartridge
   SM83 subset. Supply a host for memory and peripherals.
 - `porttool build-snes-bootstrap input.sfc new-output-directory`: one-bank
@@ -63,7 +66,9 @@ title-specific test receipt can establish actual gameplay for a given build.
   compiled into a self-contained browser Mode 3 player with arrow keys. No
   Thumb, audio, saves or broader PPU behavior is supported by this path.
 - `porttool recover-ps1-leaf input.exe leaf.c`: audited, bounded PS1 arithmetic
-  leaf only, with explicit return and delay-slot validation.
+  leaf, with explicit return and delay-slot validation.
+- `porttool recover-ps1-frame input.exe frame.c`: bounded PS1 MMIO frame
+  callback for a caller-supplied host, not a full boot environment.
 - `porttool inspect-neogeo-program input.zip mapping.json`: exact-hash ZIP
   program mapping. No title-based auto-detection, BIOS, or complete runtime.
 - PC Engine has a separate headless static HuCard proof using an audited
