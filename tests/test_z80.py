@@ -69,3 +69,11 @@ class Z80FlowTests(unittest.TestCase):
         (self.out/"cpu-main.bin").write_bytes(b"\xff" * 65536)
         with self.assertRaisesRegex(ValueError,"assembly receipt"):
             inspect_z80(self.out,"main",[0])
+
+    def test_opt_in_index_halves_are_separate_from_redundant_prefixes(self):
+        self.load({0:"dd6f fd2e07 dd85 dd00"})
+        baseline = inspect_z80(self.out, "main", [0])
+        self.assertEqual(0, baseline["instruction_count"])
+        trained = inspect_z80(self.out, "main", [0], index_halves=True)
+        self.assertEqual([(0,2),(2,3),(5,2)], [(n["address"],n["size"]) for n in trained["instructions"]])
+        self.assertEqual([{"address":7,"reason":"undocumented or redundant opcode prefix"}],trained["unresolved"])

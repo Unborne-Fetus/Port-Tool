@@ -31,14 +31,14 @@ def main(argv=None):
     p=commands.add_parser("reviews");p.add_argument("project_id")
     p=commands.add_parser("extract");p.add_argument("archive",type=Path);p.add_argument("member");p.add_argument("output",type=Path)
     p=commands.add_parser("assemble-z80");p.add_argument("archive",type=Path);p.add_argument("layout",type=Path);p.add_argument("output",type=Path)
-    p=commands.add_parser("inspect-z80");p.add_argument("directory",type=Path);p.add_argument("cpu");p.add_argument("--entry",type=lambda value:int(value,0),action="append",required=True)
+    p=commands.add_parser("inspect-z80");p.add_argument("directory",type=Path);p.add_argument("cpu");p.add_argument("--entry",type=lambda value:int(value,0),action="append",required=True);p.add_argument("--index-halves",action="store_true")
     p=commands.add_parser("serve");p.add_argument("--port",type=int,default=0);p.add_argument("--no-open",action="store_true")
     args=parser.parse_args(argv);log=lambda line:print(line,file=sys.stderr,flush=True)
     try:
         if args.command=="capabilities":result=capabilities()
         elif args.command=="extract":result={"output":str(extract_member(args.archive,args.member,args.output))}
         elif args.command=="assemble-z80":result=assemble_z80(args.archive,args.layout,args.output)
-        elif args.command=="inspect-z80":result=inspect_z80(args.directory,args.cpu,args.entry)
+        elif args.command=="inspect-z80":result=inspect_z80(args.directory,args.cpu,args.entry,index_halves=args.index_halves)
         else:
             workspace=Workspace(args.workspace)
             if args.command in (None,"serve"):

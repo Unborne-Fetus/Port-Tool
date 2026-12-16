@@ -210,3 +210,9 @@ conflicts, unmapped bytes, and unsupported instruction forms. It emits neither
 game bytes nor CPU code and cannot establish complete coverage. Opcode
 lengths and direct branch behavior are based on the
 [ZiLOG Z80 CPU User Manual](https://www.zilog.com/docs/z80/UM0080.pdf).
+
+For a reviewed target that uses IX/IY half-register instructions, opt into
+their instruction boundaries with `inspect-z80 --index-halves`. These forms
+remain outside the default documented subset; arbitrary ignored prefixes
+remain unresolved. The length checks were cross-checked against the
+[MAME Z80 opcode table](https://github.com/mamedev/mame/blob/master/src/devices/cpu/z80/z80.lst).

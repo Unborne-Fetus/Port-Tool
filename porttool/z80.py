@@ -25,9 +25,17 @@ def _base_width(op):
     return 1
 
 
-def _index_width(op):
-    # Documented IX/IY forms only. Redundant/prefix-ignored and undocumented
-    # forms are intentionally visible as unresolved, not silently skipped.
+def _index_width(op, index_halves):
+    # Redundant/prefix-ignored forms are intentionally left unresolved.
+    # The reviewed opt-in family addresses separately the high and low
+    # halves of IX/IY; only their lengths are accepted, not semantics.
+    if index_halves:
+        x, y, z = op >> 6, op >> 3 & 7, op & 7
+        if op in (0x26, 0x2E):
+            return 3
+        if (op in (0x24, 0x25, 0x2C, 0x2D) or x == 2 and z in (4, 5)
+                or x == 1 and 6 not in (y, z) and (y in (4, 5) or z in (4, 5))):
+            return 2
     if op in (0x21, 0x22, 0x2A, 0x36, 0xCB):
         return 4
     if op in (0x34, 0x35, 0x46, 0x4E, 0x56, 0x5E, 0x66, 0x6E, 0x7E) or (
@@ -51,7 +59,7 @@ def _ed_width(op):
     return None
 
 
-def _instruction(memory, mapped, pc):
+def _instruction(memory, mapped, pc, index_halves):
     def read(offset):
         address = (pc + offset) & 0xFFFF
         if not mapped[address]:
@@ -62,7 +70,7 @@ def _instruction(memory, mapped, pc):
     sub = None
     if op in (0xCB, 0xDD, 0xED, 0xFD):
         sub = read(1)
-        n = 2 if op == 0xCB else (_ed_width(sub) if op == 0xED else _index_width(sub))
+        n = 2 if op == 0xCB else (_ed_width(sub) if op == 0xED else _index_width(sub, index_halves))
         if n is None:
             raise ValueError("undocumented or redundant opcode prefix")
         if op == 0xCB and 0x30 <= sub <= 0x37 or op in (0xDD, 0xFD) and sub == 0xCB and (
@@ -101,7 +109,7 @@ def _instruction(memory, mapped, pc):
     return data, edges, unresolved
 
 
-def inspect_z80(directory: Path, cpu: str, entries: list[int], instruction_limit: int = 8192) -> dict:
+def inspect_z80(directory: Path, cpu: str, entries: list[int], instruction_limit: int = 8192, *, index_halves: bool = False) -> dict:
     """Map reachable instruction sites from reviewed entries in one verified image."""
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,15}", cpu):
         raise ValueError("Invalid CPU name")
@@ -151,7 +159,7 @@ def inspect_z80(directory: Path, cpu: str, entries: list[int], instruction_limit
             issues.append({"address": pc, "reason": "target within another instruction"})
             continue
         try:
-            data, edges, unresolved = _instruction(memory, mapped, pc)
+            data, edges, unresolved = _instruction(memory, mapped, pc, index_halves)
         except ValueError as error:
             issues.append({"address": pc, "reason": str(error)})
             continue
@@ -167,6 +175,7 @@ def inspect_z80(directory: Path, cpu: str, entries: list[int], instruction_limit
         pending.extend(target for _, target in edges if target not in attempted)
     return {"schema": "porttool.arcade-z80-flow/1", "cpu": cpu, "entry_points": entries,
             "instruction_count": len(nodes), "mapped_bytes": sum(mapped),
+            "index_halves": index_halves,
             "reached_bytes": len(owners), "limit_reached": any(pc not in attempted for pc in pending),
             "instructions": sorted(nodes, key=lambda n: n["address"]), "unresolved": issues,
             "recovered": False, "compiled": False, "gameplay_verified": False}
