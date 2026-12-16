@@ -1,0 +1,33 @@
+name: Switch homebrew Windows proof
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: switch-homebrew-proof
+  cancel-in-progress: false
+jobs:
+  windows-first:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ilammy/msvc-dev-cmd@v1
+      - run: python -m pip install -e .
+      - name: Recompile local ARM64 homebrew and verify real Windows gameplay
+        shell: pwsh
+        run: |
+          python scripts/verify_switch_homebrew.py --target windows --scratch "$env:RUNNER_TEMP/switch-local" --receipt switch-proof/windows-snake.json
+      - name: Publish metadata only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Switch-Windows-Verification
+          path: switch-proof/*.json
+          if-no-files-found: error
+      - name: Remove local homebrew files
+        if: always()
+        shell: pwsh
+        run: Remove-Item -Recurse -Force "$env:RUNNER_TEMP/switch-local" -ErrorAction SilentlyContinue

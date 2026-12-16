@@ -1,0 +1,337 @@
+"""Local NRO/ELF verification and ahead-of-time ARM64 recovery.
+
+This backend deliberately requires matching symbols. It does not decrypt Switch
+packages, execute instructions while translating, or ship a CPU interpreter.
+The host ABI is a small, explicit libnx subset, not Horizon or NVN emulation.
+"""
+from __future__ import annotations
+
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+
+from .arm64 import decoder, emit_function, UnsupportedARM64
+
+LIMIT = 256 * 1024 * 1024
+BASE = 0x10000000
+MEMORY = 64 * 1024 * 1024
+TEMPLATES = Path(__file__).with_name("templates") / "switch_arm64"
+
+# Symbol boundaries are SDK ABI entries. No title names or fixed game addresses.
+HOOKS = {
+    "appletMainLoop", "nwindowGetDefault", "framebufferCreate",
+    "framebufferMakeLinear", "framebufferBegin", "framebufferEnd", "framebufferClose",
+    "padConfigureInput", "padInitializeWithMask", "padUpdate", "svcSleepThread",
+    "malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp",
+    "strlen", "strcmp", "strncmp", "strcpy", "strncpy", "strcat", "strchr", "strrchr",
+    "rand", "srand", "snprintf", "sprintf", "puts", "printf", "abort", "exit",
+    "fopen", "fclose", "fread", "fwrite", "fseek", "ftell", "fflush", "remove", "rename", "mkdir",
+    "audoutInitialize", "audoutExit", "audoutStartAudioOut", "audoutStopAudioOut",
+    "audoutGetSampleRate", "audoutGetChannelCount", "audoutAppendAudioOutBuffer",
+    "audoutGetReleasedAudioOutBuffer", "audoutWaitPlayFinish",
+    "romfsInit", "romfsExit",
+}
+
+
+def _read(path):
+    path = Path(path)
+    if not 0 < path.stat().st_size <= LIMIT:
+        raise ValueError("Switch input must be between 1 byte and 256 MiB")
+    return path.read_bytes()
+
+
+def _slice(data, offset, size):
+    if offset < 0 or size < 0 or offset + size > len(data):
+        raise ValueError(f"Input range outside file: {offset:#x}+{size:#x}")
+    return data[offset:offset + size]
+
+
+def read_nro(path):
+    data = _read(path)
+    if len(data) < 0x80 or data[0x10:0x14] != b"NRO0":
+        raise ValueError("Expected a Switch NRO0 homebrew executable")
+    version, size, flags = struct.unpack_from("<III", data, 0x14)
+    if version != 0 or size > len(data) or size < 0x80:
+        raise ValueError("Invalid NRO version or declared size")
+    segments = []
+    end = 0
+    for index, name in enumerate(("text", "rodata", "data")):
+        off, length = struct.unpack_from("<II", data, 0x20 + index * 8)
+        if off != end or length % 0x1000 or off + length > size:
+            raise ValueError("NRO segments must be contiguous, bounded and page aligned")
+        segments.append(dict(name=name, offset=off, address=off, size=length))
+        end = off + length
+    bss = struct.unpack_from("<I", data, 0x38)[0]
+    if end != size or size + bss > MEMORY // 2:
+        raise ValueError("NRO exceeds the supported image memory budget")
+    # ASET remains local. Do not silently pretend that filesystem support exists.
+    asset_tail = len(data) - size
+    return dict(data=data, size=size, bss=bss, segments=segments, asset_tail=asset_tail,
+                sha256=hashlib.sha256(data).hexdigest())
+
+
+def pack_nro(elf_path, output):
+    """Package an already linked libnx ELF (no assets) for local development.
+
+    This is the standard NRO0 layout, not a host-source shortcut. The same ARM64
+    image is what recovery verifies and translates. Production inputs may use
+    the SDK's elf2nro instead.
+    """
+    elf = ELF(elf_path)
+    segments = sorted(elf.segments, key=lambda s: s["address"])
+    if len(segments) != 3 or [s["flags"] for s in segments] != [5, 4, 6] or segments[0]["address"] != 0:
+        raise ValueError("NRO packing requires the standard three-segment libnx ELF")
+    starts = [s["address"] for s in segments]
+    end = (starts[2] + len(segments[2]["data"]) + 4095) & ~4095
+    mem_end = (starts[2] + segments[2]["size"] + 4095) & ~4095
+    if end > LIMIT or any(v % 4096 for v in starts):
+        raise ValueError("Invalid NRO segment alignment")
+    image = bytearray(end)
+    for index, s in enumerate(segments):
+        stop = starts[index + 1] if index < 2 else end
+        if starts[index] + len(s["data"]) > stop:
+            raise ValueError("Overlapping NRO segments")
+        image[starts[index]:starts[index] + len(s["data"])] = s["data"]
+    # Preserve the crt0 branch, MOD0 pointer and HOMEBREW marker at 0..0x10.
+    image[0x10:0x80] = bytes(0x70)
+    struct.pack_into("<4sIII", image, 0x10, b"NRO0", 0, end, 0)
+    for index in range(3):
+        stop = starts[index + 1] if index < 2 else end
+        struct.pack_into("<II", image, 0x20 + index * 8, starts[index], stop - starts[index])
+    struct.pack_into("<I", image, 0x38, mem_end - end)
+    Path(output).write_bytes(image)
+    read_nro(output)
+    return Path(output)
+
+
+class ELF:
+    def __init__(self, path):
+        self.data = data = _read(path)
+        if data[:6] != b"\x7fELF\x02\x01" or len(data) < 64:
+            raise ValueError("Symbols must be a little-endian ELF64")
+        h = struct.unpack_from("<HHIQQQIHHHHHH", data, 16)
+        if h[1] != 183 or h[0] not in (2, 3) or h[8] != 56 or h[10] != 64:
+            raise ValueError("Expected an AArch64 executable/shared ELF with standard tables")
+        if h[9] > 128 or not 0 < h[11] <= 16384 or h[12] >= h[11]:
+            raise ValueError("ELF table limits exceeded")
+        self.segments = []
+        for i in range(h[9]):
+            p = struct.unpack("<IIQQQQQQ", _slice(data, h[4] + i * h[8], 56))
+            if p[0] == 1:
+                if p[5] > p[6] or p[3] + p[6] > MEMORY // 2:
+                    raise ValueError("ELF load segment exceeds memory budget")
+                self.segments.append(dict(address=p[3], data=_slice(data, p[2], p[5]), size=p[6], flags=p[1]))
+        self.sections = [struct.unpack("<IIQQQQIIQQ", _slice(data, h[5] + i * 64, 64)) for i in range(h[11])]
+        names = self.section_bytes(self.sections[h[12]])
+        self.by_name = {self.string(names, s[0]): s for s in self.sections}
+        self.symbols = {}
+        self.all_symbols = {}
+        for s in self.sections:
+            if s[1] not in (2, 11):
+                continue
+            if s[9] != 24 or s[5] % 24 or s[6] >= len(self.sections) or s[5] // 24 > 200000:
+                raise ValueError("Invalid ELF symbol table")
+            strings = self.section_bytes(self.sections[s[6]])
+            for pos in range(s[4], s[4] + s[5], 24):
+                name, info, other, section, address, size = struct.unpack("<IBBHQQ", _slice(data, pos, 24))
+                label = self.string(strings, name)
+                if section and label:
+                    self.all_symbols[label] = address
+                    if info & 15 == 2 and size:
+                        entry = dict(name=label, address=address, size=size)
+                        self.symbols.setdefault(address, entry)
+                        if label in HOOKS:
+                            self.symbols[address] = entry
+        if not any(f["name"] == "main" for f in self.symbols.values()):
+            raise ValueError("Matching ELF must contain a sized main function symbol")
+
+    @staticmethod
+    def string(table, offset):
+        if offset >= len(table):
+            raise ValueError("ELF string index outside table")
+        return table[offset:].split(b"\0", 1)[0].decode("utf-8", "replace")
+
+    def section_bytes(self, section):
+        return b"" if section[1] == 8 else _slice(self.data, section[4], section[5])
+
+    def at(self, address, size):
+        for s in self.segments:
+            if s["address"] <= address and address + size <= s["address"] + len(s["data"]):
+                return s["data"][address - s["address"]:address - s["address"] + size]
+        raise ValueError(f"No ELF file bytes at {address:#x}+{size:#x}")
+
+    def relocations(self):
+        result = []
+        for s in self.sections:
+            if not s[2] & 2:
+                continue
+            if s[1] == 4:  # SHT_RELA
+                if s[9] != 24 or s[5] % 24:
+                    raise ValueError("Invalid RELA table")
+                for pos in range(s[4], s[4] + s[5], 24):
+                    addr, info, addend = struct.unpack("<QQq", _slice(self.data, pos, 24))
+                    if info != 1027:  # R_AARCH64_RELATIVE, no unresolved symbols
+                        raise ValueError(f"Unsupported dynamic ELF relocation {info & 0xffffffff} at {addr:#x}")
+                    result.append((addr, addend))
+            elif s[1] == 19:  # SHT_RELR
+                if s[5] % 8:
+                    raise ValueError("Invalid RELR table")
+                cursor = None
+                for (value,) in struct.iter_unpack("<Q", self.section_bytes(s)):
+                    if value & 1:
+                        if cursor is None:
+                            raise ValueError("RELR bitmap without base")
+                        offsets = [cursor + bit * 8 for bit in range(63) if value & (2 << bit)]
+                        cursor += 63 * 8
+                    else:
+                        offsets = [value]
+                        cursor = value + 8
+                    for addr in offsets:
+                        result.append((addr, struct.unpack("<Q", self.at(addr, 8))[0]))
+        if len({a for a, _ in result}) != len(result):
+            raise ValueError("Overlapping dynamic relocations")
+        return result
+
+
+def recover(nro_path, elf_path, output=None, entries=()):
+    nro = read_nro(nro_path)
+    elf = ELF(elf_path)
+    # elf2nro writes its container header into the reserved crt0 area only.
+    for s in elf.segments:
+        start = max(s["address"], 0x80)
+        end = s["address"] + len(s["data"])
+        if end > nro["size"] or (start < end and elf.at(start, end - start) != nro["data"][start:end]):
+            raise ValueError("ELF load bytes do not match this NRO; refusing mismatched symbols")
+    if nro["asset_tail"]:
+        # Icons/NACP are harmless but RomFS needs explicit support before use.
+        tail = nro["data"][nro["size"]:]
+        if len(tail) < 56 or tail[:4] != b"ASET":
+            raise ValueError("Unsupported NRO asset tail")
+        romfs_size = struct.unpack_from("<Q", tail, 48)[0]
+        if romfs_size:
+            raise ValueError("NRO RomFS is not supported by this runtime yet")
+    relocations = elf.relocations()
+    roots = [elf.all_symbols["main"]]
+    for name in entries:
+        if name not in elf.all_symbols:
+            raise ValueError(f"Entry symbol not found: {name}")
+        roots.append(elf.all_symbols[name])
+    constructors = []
+    relocated = dict(relocations)
+    for name in (".preinit_array", ".init_array"):
+        s = elf.by_name.get(name)
+        if s:
+            for offset in range(0, s[5], 8):
+                addr = s[3] + offset
+                target = relocated.get(addr, struct.unpack("<Q", elf.at(addr, 8))[0])
+                f = elf.symbols.get(target)
+                if target == elf.all_symbols.get("frame_dummy"):
+                    continue  # GCC unwind registration, replaced by the native host.
+                if not f:
+                    raise ValueError(f"Constructor lacks a sized function symbol: {target:#x}")
+                constructors.append(target)
+    todo = roots + constructors
+    functions = {}
+    hooks = {}
+    counts = Counter()
+    indirect = []
+    failures = []
+    while todo:
+        address = todo.pop()
+        if address in functions or address in hooks:
+            continue
+        f = elf.symbols.get(address)
+        if not f:
+            failures.append(f"Direct target {address:#x} has no sized function symbol")
+            continue
+        if f["name"] in HOOKS:
+            hooks[address] = f["name"]
+            continue
+        if address % 4 or f["size"] % 4:
+            failures.append(f"Unaligned function: {f['name']}")
+            continue
+        raw = elf.at(address, f["size"])
+        instructions = list(decoder().disasm(raw, address))
+        if len(instructions) * 4 != len(raw):
+            failures.append(f"Undecoded bytes in {f['name']}")
+            continue
+        try:
+            code, calls, sites, metrics = emit_function(f"a64_fn_{address:x}", instructions)
+        except UnsupportedARM64 as error:
+            failures.append(f"{f['name']}: {error}")
+            continue
+        functions[address] = dict(**f, code=code, pcs=[i.address for i in instructions])
+        counts.update(metrics)
+        indirect.extend(sites)
+        todo.extend(calls)
+    report = dict(schema="porttool.switch-aot/1", backend="arm64-static-c", cpu_interpreter=False,
+                  abi="libnx-4-framebuffer", input_sha256=nro["sha256"],
+                  symbols_sha256=hashlib.sha256(elf.data).hexdigest(),
+                  status="blocked" if failures else "recovered", compiled=False, launched=False,
+                  gameplay_tested=False, functions=[{k: v for k, v in f.items() if k not in ("code", "pcs")} for f in functions.values()],
+                  imports=[dict(address=a, name=n) for a, n in sorted(hooks.items())],
+                  instructions=dict(sorted(counts.items())), indirect_transfers=indirect,
+                  unresolved=sorted(set(failures)), constructors=constructors,
+                  limits=["Matching ELF function symbols required", "Single-threaded integer ARM64 subset",
+                          "Linear RGBA8888 libnx framebuffer; no NVN/deko3d/Horizon services",
+                          "Indirect targets must have been explicitly recovered; unknown targets stop execution",
+                          "Generated code, images, saves and executables contain local game data"])
+    if output is None:
+        return report
+    output = Path(output).resolve()
+    if output.exists() and any(output.iterdir()):
+        raise ValueError("Recovery output must be a new or empty local directory")
+    if failures:
+        raise ValueError("ARM64 recovery blocked:\n" + "\n".join(report["unresolved"]))
+    output.mkdir(parents=True, exist_ok=True)
+    image = bytearray(nro["data"][:nro["size"]])
+    for address, addend in relocations:
+        if address < 0 or address + 8 > len(image) or not 0 <= addend < MEMORY:
+            raise ValueError("Relocation exceeds guest image/memory")
+        struct.pack_into("<Q", image, address, BASE + addend)
+    for path in TEMPLATES.iterdir():
+        shutil.copyfile(path, output / path.name)
+    # The generated image is local game data. Never include it in tool releases.
+    chunks = [f"static const unsigned char a64_image[{len(image)}]={{"]
+    chunks.extend(",".join(str(b) for b in image[pos:pos + 32]) + "," for pos in range(0, len(image), 32))
+    chunks.append("};")
+    chunks.append(f"#define A64_IMAGE_SIZE {len(image)}u\n#define A64_IMAGE_END {nro['size'] + nro['bss']}u\n#define A64_MAIN {roots[0]}ull")
+    chunks.append("static const uint64_t a64_constructors[]={" + ",".join(str(v) for v in constructors + [0]) + "};")
+    chunks.extend(f["code"] for _, f in sorted(functions.items()))
+    chunks.append("static void a64_dispatch(A64 *c) { switch(c->pc-c->base) {")
+    for addr, f in sorted(functions.items()):
+        chunks.extend(f"case {pc}ull:" for pc in f["pcs"])
+        chunks.append(f"a64_fn_{addr:x}(c);return;")
+    for addr, name in sorted(hooks.items()):
+        chunks.append(f'case {addr}ull:a64_import(c,"{name}");return;')
+    chunks.append('default:a64_fail(c,"unrecovered control-flow target");}}')
+    (output / "program.inc").write_text("\n".join(chunks) + "\n", encoding="utf-8")
+    (output / "recovery.local.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    (output / ".gitignore").write_text("*\n", encoding="utf-8")
+    return dict(report, output=str(output))
+
+
+def build(directory, target="headless", compiler=None):
+    directory = Path(directory).resolve()
+    if not (directory / "recovery.local.json").is_file():
+        raise ValueError("Expected a local Switch recovery directory")
+    if target not in ("windows", "headless", "web"):
+        raise ValueError("Unknown Switch build target")
+    executable = "game.exe" if target == "windows" else ("game.js" if target == "web" else "game")
+    cc = compiler or ("emcc" if target == "web" else "cc")
+    command = [cc, "-std=c11", "-O2", "runtime.c", "-o", executable]
+    if target == "windows":
+        command += ["-luser32", "-lgdi32", "-lwinmm"]
+    elif target == "web":
+        command += ["-sALLOW_MEMORY_GROWTH=1", "-sEXPORTED_FUNCTIONS=['_a64_web_start','_a64_web_tick','_a64_web_key','_a64_web_pixels','_a64_web_width','_a64_web_height','_a64_web_save','_a64_web_load','_malloc','_free']", "-sEXPORTED_RUNTIME_METHODS=['ccall','FS']", "-sFORCE_FILESYSTEM=1", "-sENVIRONMENT=web", "-sMODULARIZE=1", "-sEXPORT_NAME=PortToolGame", "-lidbfs.js"]
+    else:
+        command += ["-DA64_HEADLESS=1", "-lm"]
+    subprocess.run(command, cwd=directory, check=True)
+    report = json.loads((directory / "recovery.local.json").read_text(encoding="utf-8"))
+    report.update(status="compiled", compiled=True, target=target, executable=executable, build_command=command)
+    (directory / f"build-{target}.local.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return dict(output=str(directory / executable), status="compiled", launched=False, gameplay_tested=False)

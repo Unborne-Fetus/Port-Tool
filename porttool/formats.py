@@ -289,6 +289,13 @@ def probe(path):
     r=Reader(Path(path))
     try:
         h=r.read(0,min(0x440,r.size))
+        if len(h)>=0x80 and h[0x10:0x14]==b"NRO0":
+            from .switch_arm64 import read_nro
+            n=read_nro(path)
+            return Image("switch-nro","aarch64","switch","little",0,
+                [Segment(s["name"],s["address"],s["offset"],s["size"],s["size"],s["name"]=="text") for s in n["segments"]],
+                metadata={"bss_size":n["bss"],"asset_tail":n["asset_tail"]},
+                warnings=["Static recovery needs the matching symbol-bearing ELF; NRO detection alone does not establish recoverability or gameplay."])
         if h.startswith(b"\x7fELF"): return _elf(r)
         if h.startswith(b"MZ"): return _pe(r)
         if len(h)>=0xc0:

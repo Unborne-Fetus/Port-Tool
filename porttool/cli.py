@@ -14,6 +14,7 @@ from .z80c import emit_z80
 from .z80board import emit_z80_board
 from .snes import normalize_proven_mirrors
 from .genesis import recover_genesis
+from .switch_arm64 import recover as recover_switch, build as build_switch
 
 
 def _word_table(value):
@@ -49,6 +50,9 @@ def main(argv=None):
     p=commands.add_parser("inspect-z80");p.add_argument("directory",type=Path);p.add_argument("cpu");p.add_argument("--entry",type=lambda value:int(value,0),action="append",required=True);p.add_argument("--index-halves",action="store_true");p.add_argument("--word-table",type=_word_table,action="append");p.add_argument("--halt-resume",type=lambda value:int(value,0),action="append")
     p=commands.add_parser("emit-z80-startup");p.add_argument("directory",type=Path);p.add_argument("cpu");p.add_argument("output",type=Path);p.add_argument("--entry",type=lambda value:int(value,0),action="append",required=True);p.add_argument("--index-halves",action="store_true");p.add_argument("--word-table",type=_word_table,action="append");p.add_argument("--halt-resume",type=lambda value:int(value,0),action="append")
     p=commands.add_parser("emit-z80-board");p.add_argument("directory",type=Path);p.add_argument("recipe",type=Path);p.add_argument("output",type=Path)
+    p=commands.add_parser("inspect-switch");p.add_argument("input",type=Path);p.add_argument("--symbols",type=Path,required=True);p.add_argument("--entry",action="append",default=[])
+    p=commands.add_parser("recompile-switch");p.add_argument("input",type=Path);p.add_argument("--symbols",type=Path,required=True);p.add_argument("--output",type=Path,required=True);p.add_argument("--entry",action="append",default=[])
+    p=commands.add_parser("build-switch");p.add_argument("directory",type=Path);p.add_argument("--target",choices=["windows","headless","web"],default="windows");p.add_argument("--compiler")
     p=commands.add_parser("serve");p.add_argument("--port",type=int,default=0);p.add_argument("--no-open",action="store_true")
     args=parser.parse_args(argv);log=lambda line:print(line,file=sys.stderr,flush=True)
     try:
@@ -60,6 +64,9 @@ def main(argv=None):
         elif args.command=="inspect-z80":result=inspect_z80(args.directory,args.cpu,args.entry,index_halves=args.index_halves,word_tables=args.word_table,halt_resumes=args.halt_resume)
         elif args.command=="emit-z80-board":result=emit_z80_board(args.directory,args.recipe,args.output)
         elif args.command=="emit-z80-startup":result=emit_z80(args.directory,args.cpu,args.entry,args.output,index_halves=args.index_halves,word_tables=args.word_table,halt_resumes=args.halt_resume)
+        elif args.command=="inspect-switch":result=recover_switch(args.input,args.symbols,entries=args.entry)
+        elif args.command=="recompile-switch":result=recover_switch(args.input,args.symbols,args.output,entries=args.entry)
+        elif args.command=="build-switch":result=build_switch(args.directory,args.target,args.compiler)
         else:
             workspace=Workspace(args.workspace)
             if args.command in (None,"serve"):
