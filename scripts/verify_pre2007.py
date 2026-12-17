@@ -77,8 +77,12 @@ def windows(source,profile,output,compiler):
             assert any(c!=0xffffffff and c&0xffffff for c in samples),'No guest graphics observed in GDI client'
         finally:user.ReleaseDC(window,dc)
         press(window,0x74,.025);until(state.exists)
-        press(window,0x27)
-        until(lambda:any(r['buttons']&16 and r['hash']!=expected for r in rows()[-12:]))
+        # The 2600 fixture changes the visible position only every eight
+        # guest input updates. Keep the key held until the response is
+        # observed, rather than assuming a short timed pulse spans them.
+        user.PostMessageW(window,0x100,0x27,0)
+        try:until(lambda:any(r['buttons']&16 and r['hash']!=expected for r in rows()[-12:]))
+        finally:user.PostMessageW(window,0x101,0x27,0)
         count=len(rows());press(window,0x78,.025)
         until(lambda:len(rows())>=count+5 and all(r['hash']==expected for r in rows()[-4:]))
         user.PostMessageW(window,0x10,0,0)
