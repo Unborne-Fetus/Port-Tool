@@ -32,6 +32,26 @@ static unsigned input_count,input_next;
 static uint64_t scripted_buttons;
 static void a64_import(A64*,const char*);
 #include "program.inc"
+#include "assets.inc"
+static const A64RomFile *rom_files[32];
+static size_t rom_positions[32];
+
+static const A64RomFile *rom_handle(uint64_t n){return n>=1&&n<32?rom_files[n]:NULL;}
+static const A64RomFile *rom_find(A64*c,const char*name){
+    if(!c->romfs_mounted||strncmp(name,"romfs:/",7))return NULL;
+    for(unsigned i=0;i<A64_ROMFS_FILES;i++)if(!strcmp(name+7,a64_romfs_files[i].name))return &a64_romfs_files[i];
+    return NULL;
+}
+static int rom_stat(A64*c,const char*name,uint64_t output){
+    if(!c->romfs_mounted||strncmp(name,"romfs:/",7))return 0;
+    const A64RomFile*f=rom_find(c,name);unsigned directory=!name[7];size_t n=strlen(name+7);
+    for(unsigned i=0;!directory&&!f&&i<A64_ROMFS_FILES;i++)
+        if(!strncmp(name+7,a64_romfs_files[i].name,n)&&a64_romfs_files[i].name[n]=='/')directory=1;
+    if(!f&&!directory)return 0;
+    memset(a64_writable(c,output,104),0,104);a64_store(c,output+4,4,directory?0040555:0100444);
+    a64_store(c,output+8,2,1);a64_store(c,output+16,8,f?f->size:0);a64_store(c,output+72,8,4096);
+    a64_store(c,output+80,8,f?(f->size+511)/512:0);return 1;
+}
 
 static uint32_t fingerprint(const void *data,size_t bytes){const unsigned char*p=data;uint32_t h=2166136261u;for(size_t i=0;i<bytes;i++)h=(h^p[i])*16777619u;return h;}
 static uint64_t allocate(A64*c,uint64_t bytes){
@@ -137,7 +157,9 @@ static void a64_import(A64*c,const char*name){
     else if(API("__cxa_guard_release")){a64_store(c,x[0],1,1);a64_store(c,x[0]+1,1,0);}
     else if(API("__cxa_guard_abort"))a64_store(c,x[0]+1,1,0);
     else if(API("time")){result=c->wall_epoch+c->ticks/60;if(x[0])a64_store(c,x[0],8,result);}
-    else if(API("stat")){char path[1024];result=UINT64_MAX;if(local_path(guest_string(c,x[0]),path,sizeof path)){
+    else if(API("stat")){char path[1024];char*name=guest_string(c,x[0]);result=UINT64_MAX;
+        if(!strncmp(name,"romfs:/",7)){if(rom_stat(c,name,x[1]))result=0;}
+        else if(local_path(name,path,sizeof path)){
 #if defined(_WIN32)
         struct _stat64 s;int ok=_stat64(path,&s)==0;
 #else
@@ -149,8 +171,8 @@ static void a64_import(A64*c,const char*name){
             a64_store(c,x[1]+24,8,(uint64_t)s.st_atime);a64_store(c,x[1]+40,8,(uint64_t)s.st_mtime);a64_store(c,x[1]+56,8,(uint64_t)s.st_ctime);
             a64_store(c,x[1]+72,8,4096);a64_store(c,x[1]+80,8,((uint64_t)s.st_size+511)/512);result=0;}
     }}
-    else if(API("romfsInit")){a64_fail(c,"RomFS is not implemented");return;}
-    else if(API("romfsExit")){}
+    else if(API("romfsInit")){c->romfs_mounted=A64_ROMFS_PRESENT;result=A64_ROMFS_PRESENT?0:UINT64_MAX;}
+    else if(API("romfsExit")){c->romfs_mounted=0;for(unsigned i=1;i<32;i++){rom_files[i]=NULL;rom_positions[i]=0;}}
     else if(API("audoutInitialize")){c->audio_initialized=1;}
     else if(API("audoutExit")){c->audio_initialized=0;c->audio_started=0;}
     else if(API("audoutStartAudioOut")){if(!c->audio_initialized){a64_fail(c,"audio not initialized");return;}c->audio_started=1;}
@@ -166,12 +188,21 @@ static void a64_import(A64*c,const char*name){
         unsigned ready=c->audio_count&&host_audio_completed();a64_store(c,x[0],8,ready?c->audio_queue[c->audio_head]:0);a64_store(c,x[1],4,ready?1:0);
         if(ready){c->audio_head=(c->audio_head+1)%8;c->audio_count--;}
     }
-    else if(API("fopen")){char path[1024];char*mode=guest_string(c,x[1]);if(!local_path(guest_string(c,x[0]),path,sizeof path)||!(*mode=='r'||*mode=='w'||*mode=='a')||strspn(mode,"rwa+b")!=strlen(mode))result=0;else{for(unsigned i=1;i<32;i++)if(!guest_files[i]){guest_files[i]=fopen(path,mode);result=guest_files[i]?i:0;break;}}}
-    else if(API("fclose")){FILE*f=file_handle(x[0]);result=f?(uint64_t)(int64_t)fclose(f):UINT64_MAX;if(x[0]<32)guest_files[x[0]]=NULL;}
-    else if(API("fread")||API("fwrite")){FILE*f=file_handle(x[3]);if(x[2]&&x[1]>A64_MEMORY/x[2]){a64_fail(c,"file IO size overflow");return;}void*p=API("fread")?a64_writable(c,x[0],x[1]*x[2]):a64_pointer(c,x[0],x[1]*x[2]);result=!f?0:(API("fread")?fread(p,(size_t)x[1],(size_t)x[2],f):fwrite(p,(size_t)x[1],(size_t)x[2],f));}
-    else if(API("fseek")){FILE*f=file_handle(x[0]);result=f?(uint64_t)(int64_t)fseek(f,(long)(int64_t)x[1],(int)x[2]):UINT64_MAX;}
-    else if(API("ftell")){FILE*f=file_handle(x[0]);result=f?(uint64_t)(int64_t)ftell(f):UINT64_MAX;}
-    else if(API("fflush")){FILE*f=file_handle(x[0]);result=f?(uint64_t)(int64_t)fflush(f):UINT64_MAX;}
+    else if(API("fopen")){char path[1024];char*mode=guest_string(c,x[1]),*name=guest_string(c,x[0]);result=0;
+        if(!strncmp(name,"romfs:/",7)){const A64RomFile*f=rom_find(c,name);if(f&&(!strcmp(mode,"r")||!strcmp(mode,"rb")))for(unsigned i=1;i<32;i++)if(!guest_files[i]&&!rom_files[i]){rom_files[i]=f;rom_positions[i]=0;result=i;break;}}
+        else if(local_path(name,path,sizeof path)&&(*mode=='r'||*mode=='w'||*mode=='a')&&strspn(mode,"rwa+b")==strlen(mode)){
+            for(unsigned i=1;i<32;i++)if(!guest_files[i]&&!rom_files[i]){guest_files[i]=fopen(path,mode);result=guest_files[i]?i:0;break;}}
+    }
+    else if(API("fclose")){FILE*f=file_handle(x[0]);result=rom_handle(x[0])?0:f?(uint64_t)(int64_t)fclose(f):UINT64_MAX;if(x[0]>=1&&x[0]<32){guest_files[x[0]]=NULL;rom_files[x[0]]=NULL;rom_positions[x[0]]=0;}}
+    else if(API("fread")||API("fwrite")){FILE*f=file_handle(x[3]);const A64RomFile*r=rom_handle(x[3]);if(x[2]&&x[1]>A64_MEMORY/x[2]){a64_fail(c,"file IO size overflow");return;}size_t bytes=(size_t)(x[1]*x[2]);void*p=API("fread")?a64_writable(c,x[0],bytes):a64_pointer(c,x[0],bytes);
+        if(r){result=0;if(API("fread")&&x[1]){size_t available=r->size-rom_positions[x[3]];if(bytes>available)bytes=available;memcpy(p,a64_romfs_blob+r->offset+rom_positions[x[3]],bytes);rom_positions[x[3]]+=bytes;result=bytes/x[1];}}
+        else result=!f?0:(API("fread")?fread(p,(size_t)x[1],(size_t)x[2],f):fwrite(p,(size_t)x[1],(size_t)x[2],f));}
+    else if(API("fseek")){FILE*f=file_handle(x[0]);const A64RomFile*r=rom_handle(x[0]);result=UINT64_MAX;
+        if(r&&x[2]<=2){size_t base=x[2]==0?0:x[2]==1?rom_positions[x[0]]:r->size;int64_t delta=(int64_t)x[1];
+            if(delta>=-(int64_t)base&&delta<=(int64_t)(r->size-base)){rom_positions[x[0]]=base+delta;result=0;}}
+        else if(f)result=(uint64_t)(int64_t)fseek(f,(long)(int64_t)x[1],(int)x[2]);}
+    else if(API("ftell")){FILE*f=file_handle(x[0]);result=rom_handle(x[0])?rom_positions[x[0]]:f?(uint64_t)(int64_t)ftell(f):UINT64_MAX;}
+    else if(API("fflush")){FILE*f=file_handle(x[0]);result=rom_handle(x[0])?0:f?(uint64_t)(int64_t)fflush(f):UINT64_MAX;}
     else if(API("mkdir")||API("remove")){char path[1024];result=local_path(guest_string(c,x[0]),path,sizeof path)?(uint64_t)(int64_t)(API("mkdir")?make_directory(path):remove(path)):UINT64_MAX;}
     else if(API("rename")){char a[1024],b[1024];result=local_path(guest_string(c,x[0]),a,sizeof a)&&local_path(guest_string(c,x[1]),b,sizeof b)?(uint64_t)(int64_t)rename(a,b):UINT64_MAX;}
     else {a64_fail(c,"unimplemented host ABI import");return;}
@@ -181,14 +212,14 @@ static void a64_import(A64*c,const char*name){
 
 typedef struct {char magic[8],build_id[65];uint32_t version,context_size,image,low_size,stack_size,checksum;} SaveHeader;
 static int snapshot(int load){
-    A64*c=&machine;for(unsigned i=1;i<32;i++)if(guest_files[i]){fprintf(stderr,"Save state requires closed guest files\n");return 0;}
+    A64*c=&machine;for(unsigned i=1;i<32;i++)if(guest_files[i]||rom_files[i]){fprintf(stderr,"Save state requires closed guest files\n");return 0;}
     if(!load&&(c->exited||c->failed))return 0;
     if(c->audio_started||c->audio_count){fprintf(stderr,"Save state during active audio is unsupported\n");return 0;}
     char path[1024],temp[1024];if(!local_path("state.bin",path,sizeof path)||!local_path("state.tmp",temp,sizeof temp))return 0;
     const unsigned stack=1024*1024;SaveHeader h;memset(&h,0,sizeof h);memcpy(h.magic,"PTA64SV",7);snprintf(h.build_id,sizeof h.build_id,"%s",A64_BUILD_ID);h.version=2;h.context_size=sizeof(A64);h.image=fingerprint(a64_image,sizeof a64_image);h.low_size=(uint32_t)(c->heap-c->base);h.stack_size=stack;
     if(load){FILE*f=fopen(path,"rb");if(!f)return 0;SaveHeader got;A64 saved;int ok=fread(&got,1,sizeof got,f)==sizeof got&&memcmp(got.magic,h.magic,8)==0&&memcmp(got.build_id,h.build_id,sizeof h.build_id)==0&&got.version==2&&got.context_size==sizeof saved&&got.image==h.image&&got.low_size>=A64_IMAGE_END&&got.low_size<A64_MEMORY-stack&&got.stack_size==stack;
         unsigned char*memory=ok?calloc(1,A64_MEMORY):NULL;ok=ok&&memory&&fread(&saved,1,sizeof saved,f)==sizeof saved;
-        ok=ok&&saved.mem==NULL&&saved.base==A64_BASE&&saved.text_end==A64_BASE+A64_TEXT_SIZE&&saved.heap==A64_BASE+got.low_size&&saved.allocations<=A64_BLOCKS&&saved.exit_count<=64&&saved.running_main==1&&!saved.failed&&!saved.exited&&memchr(saved.error,0,sizeof saved.error)&&saved.sp>=A64_BASE+A64_MEMORY-stack&&saved.sp<=A64_BASE+A64_MEMORY&&saved.width<=1920&&saved.height<=1080&&!saved.audio_started&&!saved.audio_count&&saved.audio_head<8;
+        ok=ok&&saved.mem==NULL&&saved.base==A64_BASE&&saved.text_end==A64_BASE+A64_TEXT_SIZE&&saved.heap==A64_BASE+got.low_size&&saved.allocations<=A64_BLOCKS&&saved.exit_count<=64&&saved.running_main==1&&!saved.failed&&!saved.exited&&memchr(saved.error,0,sizeof saved.error)&&saved.sp>=A64_BASE+A64_MEMORY-stack&&saved.sp<=A64_BASE+A64_MEMORY&&saved.width<=1920&&saved.height<=1080&&!saved.audio_started&&!saved.audio_count&&saved.audio_head<8&&saved.romfs_mounted<=A64_ROMFS_PRESENT;
         if(ok)ok=fread(memory,1,got.low_size,f)==got.low_size&&fread(memory+A64_MEMORY-stack,1,stack,f)==stack&&fgetc(f)==EOF;
         if(ok){uint32_t hash=fingerprint(&saved,sizeof saved)^fingerprint(memory,got.low_size)^fingerprint(memory+A64_MEMORY-stack,stack);ok=hash==got.checksum;
             for(unsigned i=0;i<saved.allocations&&ok;i++)ok=saved.blocks[i].address>=A64_BASE&&saved.blocks[i].address<saved.heap&&saved.blocks[i].size<=saved.heap-saved.blocks[i].address;

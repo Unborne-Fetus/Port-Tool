@@ -59,8 +59,8 @@ class RetroPlatformTests(unittest.TestCase):
             "saturn","dreamcast","ps1","ps2","psp","pce","neogeo"}.issubset({r['id'] for r in rows}))
         self.assertTrue(all(not r["gameplay_verified"] for r in rows))
         new={r['id']:r for r in rows if 'year' in r}
-        self.assertEqual(len(new),19)
-        self.assertTrue(all(r['year']<=2006 for r in new.values()))
+        self.assertEqual(len(new),23)
+        self.assertTrue(all(r['year']<=2013 for r in new.values()))
         self.assertFalse(any('xbox' in key for key in new))
         self.assertEqual(new['ps3']['stage'],'analysis')
         self.assertFalse(new['ps3']['player_available'])

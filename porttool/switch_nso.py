@@ -17,7 +17,7 @@ def read_nso(data, memory_budget):
         raise ValueError("Unknown NSO0 flags are not supported")
     # The Switchbrew assembler uses alignment marker 1 for RX/R.
     if (any(struct.unpack_from("<I", data, offset)[0] not in (0, 1) for offset in (0x1c, 0x2c))
-            or any(data[0x6c:0xa0])):
+            or any(data[0x6c:0x90])):
         raise ValueError("NSO0 optional module metadata or reserved fields are not supported")
     bss, = struct.unpack_from("<I", data, 0x3c)
     segments = []
@@ -27,6 +27,7 @@ def read_nso(data, memory_budget):
         off, address, size = struct.unpack_from("<III", data, 0x10 + i * 16)
         stored, = struct.unpack_from("<I", data, 0x60 + 4 * i)
         compressed = bool(flags & (1 << i))
+        if not compressed and stored==0:stored=size
         if (not size or not stored or (not compressed and stored != size)
                 or (compressed and stored > size + size // 255 + 16)
                 or off < previous_file_end or off + stored > len(data)
@@ -41,6 +42,12 @@ def read_nso(data, memory_budget):
         previous_file_end, previous_mem_end = off + stored, end
     if previous_file_end != len(data) or previous_mem_end + bss > memory_budget:
         raise ValueError("NSO0 trailer or BSS exceeds the supported load layout")
+    tables={}
+    for name,offset in (('dynstr',0x90),('dynsym',0x98)):
+        relative,size=struct.unpack_from('<II',data,offset)
+        if size and (relative+size>segments[1]['size'] or name=='dynsym' and size%24):
+            raise ValueError('NSO0 dynamic metadata leaves read-only load bytes')
+        tables[name]=dict(offset=relative,size=size)
     # Check the entire bounded load map first, including zero-fill BSS, before
     # handing any attacker-controlled block to the safe raw-block decoder.
     payloads = []
@@ -58,7 +65,7 @@ def read_nso(data, memory_budget):
             raise ValueError(f"NSO0 {name} SHA-256 mismatch")
         payloads.append(raw)
     return dict(payloads=payloads, size=previous_mem_end, bss=bss, segments=segments,
-                asset_tail=0, sha256=hashlib.sha256(data).hexdigest(), flags=flags)
+                asset_tail=0, sha256=hashlib.sha256(data).hexdigest(), flags=flags,dynamic_tables=tables)
 
 
 def matched_load_image(module, elf):
@@ -76,3 +83,29 @@ def matched_load_image(module, elf):
             raise ValueError(f"ELF load map or bytes do not match NSO0 {region['name']}")
         image[start:start + size] = raw
     return image
+
+
+def pack_nso(elf_path,output,compressed=True):
+    """Package a linked local AArch64 ELF into standard NSO0 load segments."""
+    from .switch_arm64 import ELF,MEMORY
+    elf=ELF(elf_path);elf.require_standalone()
+    loads=sorted(elf.segments,key=lambda value:value['address'])
+    if len(loads)!=3 or [load['flags'] for load in loads]!=[5,4,6]:
+        raise ValueError('NSO0 packing needs exactly RX, R and RW load segments')
+    header=bytearray(256);header[:4]=b'NSO0';flags=0x38|(7 if compressed else 0)
+    struct.pack_into('<I',header,12,flags);body=bytearray()
+    for i,load in enumerate(loads):
+        raw=load['data'];stored=block.compress(raw,store_size=False) if compressed else raw
+        struct.pack_into('<III',header,0x10+16*i,256+len(body),load['address'],len(raw))
+        struct.pack_into('<I',header,0x60+4*i,len(stored));header[0xa0+32*i:0xc0+32*i]=hashlib.sha256(raw).digest();body.extend(stored)
+    struct.pack_into('<I',header,0x3c,loads[2]['size']-len(loads[2]['data']))
+    for name,offset in (('.dynstr',0x90),('.dynsym',0x98)):
+        section=elf.by_name.get(name)
+        if section:
+            relative=section[3]-loads[1]['address']
+            if relative<0 or relative+section[5]>len(loads[1]['data']):raise ValueError('NSO0 dynamic tables must lie in read-only bytes')
+            struct.pack_into('<II',header,offset,relative,section[5])
+    data=bytes(header+body);module=read_nso(data,MEMORY//2);matched_load_image(module,elf)
+    from pathlib import Path
+    Path(output).write_bytes(data)
+    return Path(output)

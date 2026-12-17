@@ -139,6 +139,7 @@ class ELF:
         self.dynamic = []
         self.interpreter = False
         self.tls = False
+        self.tls_segments=[]
         for i in range(h[9]):
             p = struct.unpack("<IIQQQQQQ", _slice(data, h[4] + i * h[8], 56))
             if p[0] == 2:  # PT_DYNAMIC
@@ -147,6 +148,7 @@ class ELF:
                 self.interpreter = True
             elif p[0] == 7:  # PT_TLS
                 self.tls = True
+                self.tls_segments.append(p)
             elif p[0] == 1:
                 if p[5] > p[6] or p[3] + p[6] > MEMORY // 2:
                     raise ValueError("ELF load segment exceeds memory budget")
@@ -178,15 +180,29 @@ class ELF:
     def require_standalone(self):
         if self.interpreter:
             raise ValueError("NSO0 ELF cannot require an interpreter")
-        if self.tls:
-            raise ValueError("NSO0 ELF thread-local storage is unsupported")
+        # A template can be present in a standalone SDK image without any
+        # recovered function accessing TLS. Keep its exact image bytes. The
+        # instruction lowerer still rejects thread-pointer access and threads.
+        for p in self.tls_segments:
+            if (p[5]>p[6] or p[2]+p[5]>len(self.data) or p[7] and p[7]&(p[7]-1)
+                    or p[3]+p[6]>MEMORY//2):
+                raise ValueError('Invalid NSO0 ELF thread-local template')
+            if p[6] and not any(s['flags']&2 and s['address']<=p[3]<=p[3]+p[6]<=s['address']+s['size']
+                                 and self.at(p[3],p[5])==self.data[p[2]:p[2]+p[5]] for s in self.segments):
+                raise ValueError('NSO0 ELF thread-local template does not match writable image bytes')
         # The NSO slice has no dynamic loader. Static, local relocation tables
         # in the ELF may still be reviewed by the existing recovery stage.
         for table in self.dynamic:
             if not table or len(table) % 16:
                 raise ValueError("Invalid NSO0 ELF dynamic table")
-            if any(table):
-                raise ValueError("NSO0 ELF dynamic linking or loader metadata is unsupported")
+            terminated=False
+            for tag,value in struct.iter_unpack('<qQ',table):
+                if terminated:
+                    if tag or value:raise ValueError('Invalid NSO0 ELF dynamic table after terminator')
+                    continue
+                if tag==0:terminated=True
+                elif tag==1:raise ValueError('NSO0 ELF dynamic linking dependencies are unsupported')
+            if not terminated:raise ValueError('Unterminated NSO0 ELF dynamic linking table')
 
     @staticmethod
     def string(table, offset):
@@ -276,7 +292,12 @@ def callback_roots(instructions, elf, relocations):
     return result
 
 
-def recover(nro_path, elf_path, output=None, entries=()):
+def recover(nro_path, elf_path, output=None, entries=(), *, romfs=None, program=None, nca_tool=None, keyset=None):
+    with Path(nro_path).open('rb') as stream:prefix=stream.read(0x200)
+    if prefix.startswith(b'PFS0') or prefix[0x100:0x104]==b'HEAD':
+        if romfs is not None:raise ValueError('Package assets must come from its selected Program; --romfs is for standalone NRO/NSO inputs')
+        from .switch_package import recover_package
+        return recover_package(nro_path,elf_path,output,entries,program=program,nca_tool=nca_tool,keyset=keyset)
     data = _read(nro_path)
     is_nso = data.startswith(b"NSO0")
     elf = ELF(elf_path)
@@ -294,14 +315,14 @@ def recover(nro_path, elf_path, output=None, entries=()):
             if end > nro["size"] or (start < end and elf.at(start, end - start) != nro["data"][start:end]):
                 raise ValueError("ELF load bytes do not match this NRO; refusing mismatched symbols")
         if nro["asset_tail"]:
-            # Icons/NACP are harmless but RomFS needs explicit support before use.
-            tail = nro["data"][nro["size"]:]
-            if len(tail) < 56 or tail[:4] != b"ASET":
-                raise ValueError("Unsupported NRO asset tail")
-            romfs_size = struct.unpack_from("<Q", tail, 48)[0]
-            if romfs_size:
-                raise ValueError("NRO RomFS is not supported by this runtime yet")
+            from .switch_romfs import nro_romfs
+            embedded=nro_romfs(nro['data'][nro['size']:])
+            if romfs is not None and embedded is not None:raise ValueError('Select one RomFS source, embedded or explicitly supplied')
+            if embedded is not None:romfs=embedded
         image = bytearray(nro["data"][:nro["size"]])
+    from .switch_romfs import emit_assets
+    asset_data=_read(romfs) if romfs is not None and not isinstance(romfs,bytes) else romfs
+    asset_source,asset_report=emit_assets(asset_data,generate=output is not None)
     relocations = elf.relocations()
     if is_nso:
         rw = nro["segments"][2]
@@ -384,6 +405,8 @@ def recover(nro_path, elf_path, output=None, entries=()):
                   unresolved=sorted(set(failures)), constructors=constructors, finalizers=finalizers,
                   omitted_sdk_initializers=omitted_sdk_initializers,
                   callbacks=callbacks,
+                  romfs=asset_report,
+                  tls_metadata_present=elf.tls,tls_access_supported=False,
                   limits=["Matching ELF function symbols required", "Single-threaded ARM64 integer/scalar FP and vector transfer subset",
                           "Default FP rounding only; FPCR/FPSR and full NEON arithmetic unsupported; C++ exceptions trap",
                           "Linear RGBA8888 libnx framebuffer; no NVN/deko3d/Horizon services",
@@ -403,8 +426,10 @@ def recover(nro_path, elf_path, output=None, entries=()):
         struct.pack_into("<Q", image, address, BASE + addend)
     for path in TEMPLATES.iterdir():
         shutil.copyfile(path, output / path.name)
+    (output/'assets.inc').write_text(asset_source,encoding='utf-8')
     # The generated image is local game data. Never include it in tool releases.
-    chunks = [f"static const unsigned char a64_image[{len(image)}]={{"]
+    chunks = ['/* PORTTOOL_PRIVATE_GAME_DATA: embedded local game image; do not exchange. */',
+              f"static const unsigned char a64_image[{len(image)}]={{"]
     chunks.extend(",".join(str(b) for b in image[pos:pos + 32]) + "," for pos in range(0, len(image), 32))
     chunks.append("};")
     chunks.append(f"#define A64_IMAGE_SIZE {len(image)}u\n#define A64_IMAGE_END {nro['size'] + nro['bss']}u\n#define A64_TEXT_SIZE {nro['segments'][0]['size']}u\n#define A64_MAIN {roots[0]}ull")

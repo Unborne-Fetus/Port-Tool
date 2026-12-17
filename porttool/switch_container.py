@@ -12,9 +12,11 @@ import struct
 MAX_ENTRIES = 4096
 MAX_NAMES = 1024 * 1024
 MAX_PARTITIONS = 8
-LIMIT = ("This Switch distribution container can be cataloged but cannot be "
-         "recompiled or built. For supported homebrew, import a separately "
-         "supplied unencrypted NRO and its matching symbol-bearing ELF.")
+LIMIT = ("A container catalog alone cannot be recompiled or built. Configure the "
+         "matching symbol-bearing ELF and select a supported homebrew program. "
+         "Plaintext Program NCA/ExeFS can be imported locally. Encrypted content "
+         "requires a configured local extractor and keyset. Retail Horizon/GPU "
+         "runtime compatibility remains unimplemented.")
 
 
 def _catalog(read, lower, upper, magic, expected_header=None, limit=MAX_ENTRIES):

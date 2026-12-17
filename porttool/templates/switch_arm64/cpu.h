@@ -25,7 +25,7 @@ typedef struct {
     uint64_t heap,buttons,rng,ticks,frames,framebuffer,text_end,loop_budget,wall_epoch;
     uint32_t width,height,format,linear,dirty,yielded,exited,failed;
     uint32_t allocations,audio_initialized,audio_started,audio_buffers;
-    uint32_t running_main,exit_count;
+    uint32_t running_main,exit_count,romfs_mounted;
     uint32_t audio_head,audio_count;
     uint64_t audio_queue[8];
     uint64_t audio_released;

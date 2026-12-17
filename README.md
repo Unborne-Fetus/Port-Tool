@@ -36,6 +36,11 @@ input, extracted strings, saves, environment, settings, or logs.
 
 ## Supported work today
 
+[Switch package recovery](docs/SWITCH_PACKAGES.md) connects supported NSP/XCI
+programs to static ARM64 recovery with a matching ELF and read-only RomFS.
+Use `porttool port-switch` for the combined build. Retail Switch runtime
+compatibility remains incomplete. Keys and game content stay local.
+
 | Work | Support |
 | --- | --- |
 | Header/load-map analysis | N64 z64/v64/n64, DOL, GameCube disc, Genesis 68000, GBA ARM7TDMI, SNES reset candidates, ELF32/64, PE32/64 |
@@ -54,6 +59,9 @@ interpreter or dynamic CPU fallback. PE host architecture does not establish the
 architecture of a retro game embedded inside that executable.
 
 ## Retro expansion
+
+The [console inventory through 2013](docs/CONSOLES_2013.md) adds format inspection
+for 3DS, Vita, Wii U and PS4. Their playable runtimes remain unimplemented.
 
 [Major consoles through 2006](docs/PRE2007_CONSOLES.md) now have an explicit
 coverage report. Experimental Atari 2600/5200/7800 and BIOS-free ColecoVision

@@ -1,0 +1,104 @@
+name: Switch NSP and XCI static players
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/switch-package.yml'
+      - 'porttool/switch_package.py'
+      - 'porttool/switch_romfs.py'
+      - 'porttool/switch_nso.py'
+      - 'porttool/switch_arm64.py'
+      - 'porttool/templates/switch_arm64/**'
+      - 'scripts/verify_switch_packages.py'
+      - 'scripts/verify_switch_web.py'
+      - 'scripts/verify_switch_homebrew.py'
+      - 'scripts/fetch_test_hactool.py'
+      - 'tests/switch_package_fixture.py'
+      - 'tests/switch_romfs_fixture.py'
+      - 'tests/test_switch_package.py'
+      - 'tests/test_switch_romfs.py'
+permissions:
+  contents: read
+jobs:
+  windows-first:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ilammy/msvc-dev-cmd@v1
+      - run: python -m pip install -e . cryptography==46.0.3
+      - name: Verify module/package hashes, RomFS, input formats and local file ABI
+        shell: pwsh
+        run: |
+          python scripts/fetch_test_hactool.py "$env:RUNNER_TEMP/switch-package-private/extractor"
+          $env:PORTTOOL_TEST_HACTOOL="$env:RUNNER_TEMP/switch-package-private/extractor/hactool.exe"
+          python -m unittest discover -s tests -p test_switch_nso.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_switch_package.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_switch_romfs.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_consoles2013.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Recover both packaged homebrews and verify actual Windows gameplay
+        shell: pwsh
+        run: |
+          foreach ($title in @('snake','2048')) {
+            foreach ($kind in @('nsp','xci')) {
+              python scripts/verify_switch_packages.py --target windows --title $title --kind $kind --scratch "$env:RUNNER_TEMP/switch-package-private/$title-$kind" --sdk "$env:RUNNER_TEMP/switch-package-private/sdk" --receipt "package-proof/windows-$title-$kind.json"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+      - name: Verify encrypted homebrew containers with fresh test-only keys
+        shell: pwsh
+        run: |
+          foreach ($kind in @('nsp','xci')) {
+            python scripts/verify_switch_packages.py --target windows --title snake --kind $kind --encrypted --symbols "$env:RUNNER_TEMP/switch-package-private/snake-nsp/input/homebrew.elf" --scratch "$env:RUNNER_TEMP/switch-package-private/encrypted-snake-$kind" --receipt "package-proof/windows-encrypted-snake-$kind.json"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Switch-Package-Windows-Metadata
+          path: package-proof/*.json
+          if-no-files-found: warn
+      - name: Remove local game files
+        if: always()
+        shell: pwsh
+        run: Remove-Item -Recurse -Force "$env:RUNNER_TEMP/switch-package-private" -ErrorAction SilentlyContinue
+  browser-after-windows:
+    needs: windows-first
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '4.0.19'
+      - run: python -m pip install -e . playwright==1.66.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify package-to-browser gameplay, controls and saves
+        shell: bash
+        run: |
+          set -e
+          for title in snake 2048; do
+            for kind in nsp xci; do
+              python scripts/verify_switch_packages.py --target web --title "$title" --kind "$kind" --scratch "$RUNNER_TEMP/switch-package-private/$title-$kind" --sdk "$RUNNER_TEMP/switch-package-private/sdk" --receipt "package-proof/web-$title-$kind.json"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Switch-Package-Web-Metadata
+          path: package-proof/*.json
+          if-no-files-found: warn
+      - name: Remove all game files and browser profiles
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/switch-package-private"

@@ -105,7 +105,7 @@ def _powerpc_partition(image, runtime):
 
 def recover(project, options, log):
     source,settings=verify_source(project);report=project.report();image=report["image"]
-    if report["image"]["format"] in ("switch-nsp", "switch-xci"):
+    if report["image"]["format"] in ("switch-nsp", "switch-xci") and not settings.get('symbols_file'):
         from .switch_container import LIMIT
         raise ValueError(LIMIT)
     run_id=uuid.uuid4().hex[:12];stage=project.root/"recovery"/run_id;stage.mkdir(parents=True)
@@ -131,13 +131,16 @@ def recover(project, options, log):
         elif runtime.is_dir():
             shutil.copytree(runtime,stage/"support",dirs_exist_ok=True)
         backend="dolrecomp"
-    elif fmt in ("switch-nro","switch-nso") and image["architecture"]=="aarch64":
+    elif fmt in ("switch-nsp","switch-xci") or fmt in ("switch-nro","switch-nso") and image["architecture"]=="aarch64":
         from .switch_arm64 import recover as recover_switch
         symbol=settings.get("symbols_file", "")
         if not symbol or not Path(symbol).expanduser().is_file():
             raise ValueError("Select the matching unstripped AArch64 ELF in Symbols. Switch recovery needs verified function boundaries.")
         generated=stage/"output"
-        switch_report=recover_switch(source,Path(symbol).expanduser(),generated)
+        package=settings.get('runtime',{}).get('switch_package',{})
+        if not isinstance(package,dict) or set(package)-{'program','nca_tool','keyset'} or any(not isinstance(value,str) for value in package.values()):
+            raise ValueError('Switch package options accept local program, extractor and keyset path strings')
+        switch_report=recover_switch(source,Path(symbol).expanduser(),generated,**package)
         backend="arm64-static-c"
         log(f"Recovered {len(switch_report['functions'])} ARM64 functions with {len(switch_report['imports'])} explicit libnx/C ABI imports")
     elif fmt=="n64-rom" or fmt.startswith("elf") and image["architecture"]=="mips":
@@ -190,8 +193,13 @@ def recover(project, options, log):
                                   indirect_transfers=len(switch_report["indirect_transfers"]),
                                   scope="Experimental integer ARM64 and linear framebuffer libnx subset; gameplay remains unverified for this input")
         for blocker in report["blockers"]:
-            if blocker["id"]=="function-map":
+            if blocker["id"] in ('function-map','switch-container-only'):
                 blocker.update(status="resolved",detail="The matching ELF load bytes and function symbols were verified against the selected Switch executable.")
+        report['recovery']['romfs']=switch_report.get('romfs',{})
+        if 'package' in switch_report:
+            report['recovery']['package']=switch_report['package']
+            report['blockers'].append(dict(id='switch-runtime-coverage',title='Verify the selected program against the libnx runtime subset',
+                detail='Package import does not implement retail Horizon services, NVN/deko3d, threads or additional executable modules.',status='open',severity='blocking'))
     if rsp_programs:
         report["recovery"]["static_rsp_programs"]=rsp_programs
     if powerpc_chunk is not None:
@@ -256,7 +264,7 @@ def _build_mapper0(project, report, settings, source, stage, target, log):
 
 def build(project, options, log):
     source,settings=verify_source(project);report=project.report();target=options.get("target","native")
-    if report["image"]["format"] in ("switch-nsp", "switch-xci"):
+    if report["image"]["format"] in ("switch-nsp", "switch-xci") and (report.get('recovery') or {}).get('backend')!='arm64-static-c':
         from .switch_container import LIMIT
         raise ValueError(LIMIT)
     if target not in ("native","web","cpu"): raise ValueError("Target must be native, web, or cpu")

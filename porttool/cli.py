@@ -61,6 +61,18 @@ def main(argv=None):
     p=commands.add_parser("emit-z80-board");p.add_argument("directory",type=Path);p.add_argument("recipe",type=Path);p.add_argument("output",type=Path)
     p=commands.add_parser("inspect-switch");p.add_argument("input",type=Path);p.add_argument("--symbols",type=Path,required=True);p.add_argument("--entry",action="append",default=[])
     p=commands.add_parser("recompile-switch");p.add_argument("input",type=Path);p.add_argument("--symbols",type=Path,required=True);p.add_argument("--output",type=Path,required=True);p.add_argument("--entry",action="append",default=[])
+    for command in ('inspect-switch','recompile-switch'):
+        parser_for_command=commands.choices[command]
+        parser_for_command.add_argument('--program',help='Select an exact package Program member when ambiguous')
+        parser_for_command.add_argument('--nca-tool',type=Path,help='Existing local hactool-compatible executable')
+        parser_for_command.add_argument('--keyset',type=Path,help='Local keyset file, never exported or printed')
+        parser_for_command.add_argument('--romfs',type=Path,help='Standalone NRO/NSO read-only asset image')
+    p=commands.add_parser('port-switch',help='Recover and build a supported local NRO/NSO/NSP/XCI program')
+    p.add_argument('input',type=Path);p.add_argument('output',type=Path);p.add_argument('--symbols',type=Path,required=True)
+    p.add_argument('--target',choices=['windows','headless','web'],default='windows');p.add_argument('--compiler')
+    p.add_argument('--entry',action='append',default=[]);p.add_argument('--program');p.add_argument('--nca-tool',type=Path);p.add_argument('--keyset',type=Path);p.add_argument('--romfs',type=Path)
+    p=commands.add_parser('list-switch',help='List local NSP/XCI member names and sizes for program selection')
+    p.add_argument('input',type=Path)
     p=commands.add_parser("build-switch");p.add_argument("directory",type=Path);p.add_argument("--target",choices=["windows","headless","web"],default="windows");p.add_argument("--compiler")
     p=commands.add_parser("port-gb",help="Statically port a local 32 KiB DMG cartridge")
     p.add_argument("input",type=Path)
@@ -68,7 +80,8 @@ def main(argv=None):
     p.add_argument("--target",choices=["windows","web","headless","library"],default="windows")
     p.add_argument("--profile",type=Path,help="Override optional hash-bound code roots")
     p.add_argument("--compiler")
-    p=commands.add_parser('console-status',help='Show implemented operations and remaining work for major consoles through 2006')
+    p=commands.add_parser('console-status',help='Show implemented operations and remaining work for major consoles through 2013')
+    p.add_argument('--through',type=int,choices=[2006,2013],default=2013)
     p=commands.add_parser('inspect-console',help='Validate a local input for an explicitly selected console')
     p.add_argument('input',type=Path);p.add_argument('--platform',required=True);p.add_argument('--profile',type=Path)
     p=commands.add_parser('port-console',help='Build a reviewed fixed Atari or BIOS-free ColecoVision cartridge')
@@ -91,11 +104,11 @@ def main(argv=None):
     try:
         if args.command=="capabilities":result=capabilities()
         elif args.command=='console-status':
-            from .pre2007 import coverage as console_coverage
-            result=dict(schema='porttool.pre2007-status/1',cutoff_year=2006,xbox_excluded=True,
-                        all_requested_complete=False,platforms=console_coverage())
+            from .consoles2013 import coverage as console_coverage
+            result=dict(schema='porttool.console-status/1',cutoff_year=args.through,xbox_excluded=True,
+                        all_requested_complete=False,platforms=console_coverage(args.through))
         elif args.command=='inspect-console':
-            from .pre2007 import inspect_console
+            from .consoles2013 import inspect_console
             profile=json.loads(args.profile.read_text(encoding='utf-8')) if args.profile else None
             result=inspect_console(args.input,args.platform,profile)
         elif args.command=='port-console':
@@ -120,8 +133,14 @@ def main(argv=None):
         elif args.command=="inspect-z80":result=inspect_z80(args.directory,args.cpu,args.entry,index_halves=args.index_halves,word_tables=args.word_table,halt_resumes=args.halt_resume)
         elif args.command=="emit-z80-board":result=emit_z80_board(args.directory,args.recipe,args.output)
         elif args.command=="emit-z80-startup":result=emit_z80(args.directory,args.cpu,args.entry,args.output,index_halves=args.index_halves,word_tables=args.word_table,halt_resumes=args.halt_resume)
-        elif args.command=="inspect-switch":result=recover_switch(args.input,args.symbols,entries=args.entry)
-        elif args.command=="recompile-switch":result=recover_switch(args.input,args.symbols,args.output,entries=args.entry)
+        elif args.command=="inspect-switch":result=recover_switch(args.input,args.symbols,entries=args.entry,romfs=args.romfs,program=args.program,nca_tool=args.nca_tool,keyset=args.keyset)
+        elif args.command=="recompile-switch":result=recover_switch(args.input,args.symbols,args.output,entries=args.entry,romfs=args.romfs,program=args.program,nca_tool=args.nca_tool,keyset=args.keyset)
+        elif args.command=='port-switch':
+            recovery=recover_switch(args.input,args.symbols,args.output,entries=args.entry,romfs=args.romfs,program=args.program,nca_tool=args.nca_tool,keyset=args.keyset)
+            result=dict(recovery=recovery,build=build_switch(args.output,args.target,args.compiler))
+        elif args.command=='list-switch':
+            from .switch_package import inventory
+            result=inventory(args.input)
         elif args.command=="build-switch":result=build_switch(args.directory,args.target,args.compiler)
         elif args.command=="port-gb":
             from .gb_static import local_recipe

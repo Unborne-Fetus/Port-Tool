@@ -1,6 +1,6 @@
 # Experimental Switch homebrew ports
 
-This backend translates reachable integer ARM64 functions from a **local NRO
+This backend translates reachable integer ARM64 functions from a **local NRO/NSO
 and its matching, unstripped ELF** into editable C. The executable contains the
 recovered image and does not need the NRO at runtime. There is no opcode decoder,
 console CPU interpreter, JIT, or dynamic CPU fallback in the output.
@@ -13,7 +13,10 @@ host save states, and signed 16-bit stereo 48 kHz PCM through WinMM or WebAudio.
 It statically lowers integer instructions, scalar floating point for ordinary
 finite values, and vector transfers/lane moves/basic bitwise operations. Full
 NEON arithmetic, FPCR/FPSR behavior, NaN payload fidelity, NVN, deko3d, threads,
-RomFS, accounts, networking and retail package decryption are outside this scope.
+accounts, networking and a general retail runtime are outside this scope.
+Read-only RomFS and selected NSP/XCI import are covered in
+[Switch package recovery](SWITCH_PACKAGES.md). Encrypted inputs use an explicitly
+configured local extractor and local keys.
 
 ## Verified capability matrix
 
