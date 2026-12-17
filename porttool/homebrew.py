@@ -129,6 +129,12 @@ def recover(source, output, expected_sha256, profile):
     digest = hashlib.sha256(data).hexdigest()
     if expected_sha256 != digest:
         raise ValueError('Input SHA-256 does not match the reviewed homebrew input')
+    if isinstance(profile,dict) and profile.get('platform') in ('atari2600','atari5200','atari7800'):
+        from .early_atari import recover_atari
+        return recover_atari(source,output,expected_sha256,profile)
+    if isinstance(profile,dict) and profile.get('platform')=='colecovision':
+        from .coleco import recover_coleco
+        return recover_coleco(source,output,expected_sha256,profile)
     if isinstance(profile,dict) and profile.get('platform')=='gb':
         from .gb_static import compile_cart
         blocks,processor=compile_cart(data,profile)
@@ -219,7 +225,11 @@ def _stage(output,digest,combined,platform,reports,reviewed_services,execution):
                 build_id=build_id,processors=reports,reviewed_services=reviewed_services,cpu_interpreter=False,status='recovered',
                 analyzed=True,recovered=True,compiled=False,launched=False,gameplay_tested=False,
                 boot_environment=False,execution_model='resumable guest entries' if execution=='entry' else 'reviewed frame callbacks',
-                scope={'gb':'Fixed 32 KiB DMG cartridge, static interrupt roots, verified HRAM, frame-level LCD and pulse audio','nds':'Unencrypted ARM-only DS bitmap homebrew','ps1':'Reviewed PS1 frame callback, GP0 rectangles and digital pad','genesis':'Reviewed 68000 frame callback, Mode 5 tiles/sprites, digital pad and PSG',
+                scope={'colecovision':'Fixed cartridge with reviewed BIOS-free entry, TMS9918 Graphics I/II and text/sprites, digital pad and simplified PSG',
+                       'atari2600':'Fixed 2/4 KiB cartridge, documented 6502, TIA playfield/players, RIOT pad/timer, approximate pulse audio',
+                       'atari5200':'Reviewed fixed 32 KiB cartridge entry, ANTIC E/F bitmap, GTIA palette, POKEY potentiometer input; no BIOS or interrupts',
+                       'atari7800':'Fixed NTSC A78, MARIA 160A direct display lists and RIOT pad; no BIOS, DLI or expansion hardware',
+                       'gb':'Fixed 32 KiB DMG cartridge, static interrupt roots, verified HRAM, frame-level LCD and pulse audio','nds':'Unencrypted ARM-only DS bitmap homebrew','ps1':'Reviewed PS1 frame callback, GP0 rectangles and digital pad','genesis':'Reviewed 68000 frame callback, Mode 5 tiles/sprites, digital pad and PSG',
                        'sega-32x':'Reviewed 68000 plus master SH2 callbacks, shared communication and direct-color line table; slave idle',
                        'sega-cd':'Explicitly mapped IP/SP callbacks, shared Word RAM, Genesis VDP/pad/PSG; no BIOS/disc streaming',
                        'neogeo':'Reviewed fixed P-ROM callback, cartridge FIX layer and digital pad; no C-ROM sprites or Z80/YM2610',

@@ -1,0 +1,55 @@
+{
+  "native": "Linux x86-64 shared library",
+  "browser": "Chromium on intercepted loopback origin",
+  "source_revision": "954c25b8925ceb266d7aeb14aeae5f909c8ca143",
+  "results": {
+    "controls": {
+      "input_sha256": "e02764e2b4ec7afc5916b7585e438a3689c72a2f40050b0fe8271ba84dba91b0",
+      "instructions": 94,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 310,
+      "distinct_frames": 34,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "fullgame": {
+      "input_sha256": "b183e48d211bfde357dc0278344542e637f043fbd22ada87144f4ddaf5c7f596",
+      "instructions": 238,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 11,
+      "distinct_frames": 156,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "brickgame": {
+      "input_sha256": "d4c08fd4d5715decea9aedb09eac3b5560b7eadbe0a0f6f5609e7e7adc53129d",
+      "instructions": 393,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 411,
+      "distinct_frames": 596,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    },
+    "adventure": {
+      "input_sha256": "5e17d5cac4314ff70e34595b677ff45e0f7988ad7bd266dcb2abf8194cfb5d7c",
+      "instructions": 114,
+      "native_library": true,
+      "web_wasm": true,
+      "matched_frames": 600,
+      "frames_different_from_idle": 508,
+      "distinct_frames": 243,
+      "canvas_checks": 4,
+      "snapshot_restored": true,
+      "full_game_verified": false
+    }
+  }
+}

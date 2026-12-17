@@ -1,0 +1,24 @@
+{
+  "schema": "porttool.pre2007-fixture-proof/1",
+  "platform": "atari5200",
+  "target": "web",
+  "fixture": "Original generated hardware integration fixture",
+  "input_sha256": "7f46d2cf2b405889665b6a057dc0b3b01fa9796de43c94786421939cffde5c2f",
+  "independent_title": false,
+  "cpu_interpreter": false,
+  "full_game_verified": false,
+  "general_console_compatibility": false,
+  "checks": {
+    "input_sha256": "7f46d2cf2b405889665b6a057dc0b3b01fa9796de43c94786421939cffde5c2f",
+    "instructions": 58,
+    "native_library": true,
+    "web_wasm": true,
+    "matched_frames": 600,
+    "frames_different_from_idle": 440,
+    "distinct_frames": 46,
+    "canvas_checks": 4,
+    "snapshot_restored": true,
+    "full_game_verified": false
+  },
+  "repro": "python scripts/verify_pre2007.py --target web --scratch NEW_PRIVATE_DIRECTORY --receipts METADATA_DIRECTORY --compiler TRUSTED_COMPILER"
+}

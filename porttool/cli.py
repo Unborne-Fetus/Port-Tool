@@ -68,6 +68,13 @@ def main(argv=None):
     p.add_argument("--target",choices=["windows","web","headless","library"],default="windows")
     p.add_argument("--profile",type=Path,help="Override optional hash-bound code roots")
     p.add_argument("--compiler")
+    p=commands.add_parser('console-status',help='Show implemented operations and remaining work for major consoles through 2006')
+    p=commands.add_parser('inspect-console',help='Validate a local input for an explicitly selected console')
+    p.add_argument('input',type=Path);p.add_argument('--platform',required=True);p.add_argument('--profile',type=Path)
+    p=commands.add_parser('port-console',help='Build a reviewed fixed Atari or BIOS-free ColecoVision cartridge')
+    p.add_argument('input',type=Path);p.add_argument('output',type=Path)
+    p.add_argument('--profile',type=Path,required=True);p.add_argument('--sha256',required=True)
+    p.add_argument('--target',choices=['windows','web','headless','library'],default='windows');p.add_argument('--compiler')
     p=commands.add_parser("recompile-homebrew");p.add_argument("input",type=Path);p.add_argument("output",type=Path);p.add_argument("--sha256",required=True);p.add_argument("--profile",type=Path,required=True)
     p=commands.add_parser("build-homebrew");p.add_argument("directory",type=Path);p.add_argument("--target",choices=["windows","headless","web","library"],default="windows");p.add_argument("--compiler")
     for name in ("recover-gb-startup", "recover-ps1-leaf", "build-snes-bootstrap", "build-gba-mode3", "recover-ps1-frame"):
@@ -83,6 +90,23 @@ def main(argv=None):
     args=parser.parse_args(argv);log=lambda line:print(line,file=sys.stderr,flush=True)
     try:
         if args.command=="capabilities":result=capabilities()
+        elif args.command=='console-status':
+            from .pre2007 import coverage as console_coverage
+            result=dict(schema='porttool.pre2007-status/1',cutoff_year=2006,xbox_excluded=True,
+                        all_requested_complete=False,platforms=console_coverage())
+        elif args.command=='inspect-console':
+            from .pre2007 import inspect_console
+            profile=json.loads(args.profile.read_text(encoding='utf-8')) if args.profile else None
+            result=inspect_console(args.input,args.platform,profile)
+        elif args.command=='port-console':
+            from .pre2007 import PLAYERS,coverage as console_coverage
+            from .homebrew import recover,build
+            profile=json.loads(args.profile.read_text(encoding='utf-8'))
+            if not isinstance(profile,dict) or profile.get('platform') not in PLAYERS:
+                rows={row['id']:row for row in console_coverage()}
+                raise ValueError(rows.get(profile.get('platform') if isinstance(profile,dict) else None,{}).get('evidence','Select an implemented Atari or ColecoVision cartridge backend'))
+            recovery=recover(args.input,args.output,args.sha256,profile)
+            result=dict(recovery=recovery,build=build(args.output,args.target,args.compiler))
         elif args.command=="extract":result={"output":str(extract_member(args.archive,args.member,args.output))}
         elif args.command=="segacd-boot":
             if (args.output is None)!=(args.sha256 is None):

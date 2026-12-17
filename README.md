@@ -55,7 +55,13 @@ architecture of a retro game embedded inside that executable.
 
 ## Retro expansion
 
-The local home screen and `porttool capabilities` list the seventeen expansion
+[Major consoles through 2006](docs/PRE2007_CONSOLES.md) now have an explicit
+coverage report. Experimental Atari 2600/5200/7800 and BIOS-free ColecoVision
+players use `porttool port-console`. The report identifies the fifteen newly
+requested entries that still have no player. `porttool console-status` exposes
+the same unfinished scope locally.
+
+The local home screen and `porttool capabilities` list the expansion
 platforms, with separate identification, analysis, and experimental proof
 stages. No platform-level row promises playable retail games. Only a
 title-specific test receipt can establish actual gameplay for a given build.

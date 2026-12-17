@@ -1,0 +1,24 @@
+{
+  "schema": "porttool.pre2007-fixture-proof/1",
+  "platform": "atari2600",
+  "target": "web",
+  "fixture": "Original generated hardware integration fixture",
+  "input_sha256": "f92439c975dcf7f23393949dc33cfbe0fa544b3883ac2939736cc5fa10b9b3c1",
+  "independent_title": false,
+  "cpu_interpreter": false,
+  "full_game_verified": false,
+  "general_console_compatibility": false,
+  "checks": {
+    "input_sha256": "f92439c975dcf7f23393949dc33cfbe0fa544b3883ac2939736cc5fa10b9b3c1",
+    "instructions": 55,
+    "native_library": true,
+    "web_wasm": true,
+    "matched_frames": 600,
+    "frames_different_from_idle": 433,
+    "distinct_frames": 6,
+    "canvas_checks": 4,
+    "snapshot_restored": true,
+    "full_game_verified": false
+  },
+  "repro": "python scripts/verify_pre2007.py --target web --scratch NEW_PRIVATE_DIRECTORY --receipts METADATA_DIRECTORY --compiler TRUSTED_COMPILER"
+}

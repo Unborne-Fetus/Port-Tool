@@ -1,0 +1,24 @@
+{
+  "schema": "porttool.pre2007-fixture-proof/1",
+  "platform": "colecovision",
+  "target": "web",
+  "fixture": "Original generated hardware integration fixture",
+  "input_sha256": "a83dcf8f500c4633e0f1f8f988eb9e24682e4d031f46adc252026829f0f16812",
+  "independent_title": false,
+  "cpu_interpreter": false,
+  "full_game_verified": false,
+  "general_console_compatibility": false,
+  "checks": {
+    "input_sha256": "a83dcf8f500c4633e0f1f8f988eb9e24682e4d031f46adc252026829f0f16812",
+    "instructions": 116,
+    "native_library": true,
+    "web_wasm": true,
+    "matched_frames": 600,
+    "frames_different_from_idle": 440,
+    "distinct_frames": 8,
+    "canvas_checks": 4,
+    "snapshot_restored": true,
+    "full_game_verified": false
+  },
+  "repro": "python scripts/verify_pre2007.py --target web --scratch NEW_PRIVATE_DIRECTORY --receipts METADATA_DIRECTORY --compiler TRUSTED_COMPILER"
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "porttool.pre2007-fixture-proof/1",
+  "platform": "atari7800",
+  "target": "web",
+  "fixture": "Original generated hardware integration fixture",
+  "input_sha256": "268d4aba35a5f0d12f7057a7a38eabcc6261060381fbb25927fa0d0bbc628abd",
+  "independent_title": false,
+  "cpu_interpreter": false,
+  "full_game_verified": false,
+  "general_console_compatibility": false,
+  "checks": {
+    "input_sha256": "268d4aba35a5f0d12f7057a7a38eabcc6261060381fbb25927fa0d0bbc628abd",
+    "instructions": 119,
+    "native_library": true,
+    "web_wasm": true,
+    "matched_frames": 600,
+    "frames_different_from_idle": 440,
+    "distinct_frames": 45,
+    "canvas_checks": 4,
+    "snapshot_restored": true,
+    "full_game_verified": false
+  },
+  "repro": "python scripts/verify_pre2007.py --target web --scratch NEW_PRIVATE_DIRECTORY --receipts METADATA_DIRECTORY --compiler TRUSTED_COMPILER"
+}

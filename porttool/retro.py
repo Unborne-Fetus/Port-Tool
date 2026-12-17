@@ -25,8 +25,9 @@ PLATFORMS = (
 
 
 def coverage():
+    from .pre2007 import coverage as additional
     return [dict(id=k, name=name, stage=stage, evidence=evidence, gameplay_verified=False)
-            for k, name, stage, evidence in PLATFORMS]
+            for k, name, stage, evidence in PLATFORMS]+additional()
 
 
 def probe_cartridge(r, h):

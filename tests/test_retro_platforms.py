@@ -51,13 +51,20 @@ def raw(cooked, mode=1):
     return b
 
 class RetroPlatformTests(unittest.TestCase):
-    def test_explicit_seventeen_scope(self):
+    def test_original_scope_preserved_and_new_systems_are_honest(self):
         rows = capabilities()["retro_platforms"]
-        self.assertEqual(len(rows),17)
-        self.assertEqual({r["id"] for r in rows}, {
+        self.assertEqual(len(rows),len({r['id'] for r in rows}))
+        self.assertTrue({
             "gb","gbc","gba","nds","snes","sms","game-gear","genesis","sega-cd","sega-32x",
-            "saturn","dreamcast","ps1","ps2","psp","pce","neogeo"})
+            "saturn","dreamcast","ps1","ps2","psp","pce","neogeo"}.issubset({r['id'] for r in rows}))
         self.assertTrue(all(not r["gameplay_verified"] for r in rows))
+        new={r['id']:r for r in rows if 'year' in r}
+        self.assertEqual(len(new),19)
+        self.assertTrue(all(r['year']<=2006 for r in new.values()))
+        self.assertFalse(any('xbox' in key for key in new))
+        self.assertEqual(new['ps3']['stage'],'analysis')
+        self.assertFalse(new['ps3']['player_available'])
+        self.assertEqual(new['odyssey']['stage'],'unavailable')
 
     def test_cartridge_evidence_not_extension(self):
         with TemporaryDirectory() as d:

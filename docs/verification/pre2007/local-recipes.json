@@ -1,0 +1,34 @@
+{
+  "controls": {
+    "sha256": "e02764e2b4ec7afc5916b7585e438a3689c72a2f40050b0fe8271ba84dba91b0",
+    "profile": {
+      "platform": "atari2600"
+    }
+  },
+  "fullgame": {
+    "sha256": "b183e48d211bfde357dc0278344542e637f043fbd22ada87144f4ddaf5c7f596",
+    "profile": {
+      "platform": "atari2600",
+      "shared_bytes": [
+        61711,
+        61712,
+        61766,
+        61767,
+        61808,
+        61809
+      ]
+    }
+  },
+  "brickgame": {
+    "sha256": "d4c08fd4d5715decea9aedb09eac3b5560b7eadbe0a0f6f5609e7e7adc53129d",
+    "profile": {
+      "platform": "atari2600"
+    }
+  },
+  "adventure": {
+    "sha256": "5e17d5cac4314ff70e34595b677ff45e0f7988ad7bd266dcb2abf8194cfb5d7c",
+    "profile": {
+      "platform": "atari2600"
+    }
+  }
+}
