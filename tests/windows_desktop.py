@@ -88,7 +88,8 @@ async def main():
                 browser_zip = out/'browser-fixture.zip'
                 files = {
                     'index.html': b'<!doctype html><title>Local Browser Port</title><h1>Local Browser Port</h1><script src="game.js"></script>',
-                    'game.js': b'document.body.dataset.ready = "true";',
+                    'game.js': b'WebAssembly.instantiateStreaming(fetch("game.wasm")).then(() => { document.body.dataset.ready = "true"; });',
+                    'game.wasm': b'\x00asm\x01\x00\x00\x00',
                 }
                 manifest = {'schema':'porttool.web-port/1', 'format':'dol', 'entry':'index.html',
                             'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),
@@ -98,7 +99,10 @@ async def main():
                     for name, data in files.items():
                         bundle.writestr('player/'+name,data)
                 await page.locator('[data-tab="build"]').click()
-                await page.locator('#browserBuildFile').set_input_files(browser_zip)
+                async with page.expect_response(lambda res: res.url.endswith("/web-port") and res.request.method == "POST") as response:
+                    await page.locator('#browserBuildFile').set_input_files(browser_zip)
+                imported = await response.value
+                assert imported.ok, await imported.text()
                 prepare = page.get_by_role('button',name='Prepare local preview')
                 await prepare.click(timeout=30_000)
                 open_preview = page.get_by_role('link',name='Open local preview')
