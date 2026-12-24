@@ -1,15 +1,17 @@
 import hashlib
+import io
 import json
 from pathlib import Path
 import struct
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 from porttool.formats import probe
 from porttool.nds import crc16
 from porttool.operations import verify_build
 from porttool.projects import Workspace
-from porttool.web_port import import_web_port, preview_server
+from porttool.web_port import import_web_port, import_web_port_zip, preview_server
 from fixtures import dol
 
 
@@ -79,6 +81,66 @@ class BrowserPort(unittest.TestCase):
         self.write()
         result = import_web_port(self.project, self.browser)
         self.assertEqual(len(result["artifacts"]), 5)
+
+    def package(self, *, prefix="player/", extra=None):
+        out = io.BytesIO()
+        with ZipFile(out, "w") as zipfile:
+            for name in ("porttool-web.json", "index.html", "game.wasm"):
+                zipfile.writestr(prefix + name, (self.browser / name).read_bytes())
+            zipfile.writestr("README.txt", "ignored")
+            if extra:
+                zipfile.writestr(*extra)
+        return out.getvalue()
+
+    def test_import_package_only_copies_declared_player_files(self):
+        result = import_web_port_zip(self.project, io.BytesIO(self.package(extra=("player/unlisted.nds", b"not part of the build"))))
+        self.assertEqual(result["state"], "imported")
+        self.assertEqual(len(result["artifacts"]), 2)
+        self.assertNotIn("unlisted.nds", str(result))
+
+    def test_package_rejects_two_manifests_and_path_traversal(self):
+        with self.assertRaisesRegex(ValueError, "one explicit"):
+            import_web_port_zip(self.project, io.BytesIO(self.package(extra=("porttool-web.json", b"{}"))))
+        self.spec["files"]["../bad.js"] = "a" * 64
+        self.write()
+        with self.assertRaisesRegex(ValueError, "Unsafe"):
+            import_web_port_zip(self.project, io.BytesIO(self.package()))
+        self.assertFalse(self.project.report()["builds"])
+
+    def test_desktop_upload_and_stable_isolated_preview(self):
+        from threading import Thread
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+        from porttool.server import make_server
+
+        workspace = Workspace(self.project.root.parent)
+        server = make_server(workspace)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{server.server_port}/api/projects/{self.project.report()['id']}"
+        def post(route, payload, authorized=True):
+            headers = {"X-Port-Tool-Token": server.session_token} if authorized else {}
+            return json.load(urlopen(Request(url + route, data=payload, headers=headers), timeout=10))
+        try:
+            with self.assertRaises(HTTPError) as denied:
+                post("/web-port", self.package(), authorized=False)
+            self.assertEqual(denied.exception.code, 401)
+            build = post("/web-port", self.package())
+            self.assertEqual(build["backend"], "external-webassembly-build")
+            params = json.dumps({"build_id": build["id"]}).encode()
+            result = post("/web-preview", params)
+            self.assertEqual(post("/web-preview", params), result)
+            self.assertNotIn(str(server.server_port), result["url"])
+            self.assertTrue((workspace.root / ".browser-preview-ports.json").is_file())
+            with urlopen(result["url"], timeout=5) as response:
+                self.assertIn(b"Fixture", response.read())
+            with self.assertRaises(HTTPError) as other_api:
+                urlopen(result["url"] + "api/projects", timeout=5).close()
+            self.assertEqual(other_api.exception.code, 404)
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
 
     def test_wrong_source(self):
         self.spec["source_sha256"] = "a" * 64

@@ -36,6 +36,18 @@ def _regular(root, path):
     return root
 
 
+def _decode_manifest(data):
+    def no_duplicates(items):
+        out = {}
+        for key, value in items:
+            if key in out:
+                raise ValueError("Browser port manifest repeats a field or filename")
+            out[key] = value
+        return out
+
+    return json.loads(data, object_pairs_hook=no_duplicates)
+
+
 def import_web_port(project, directory):
     """Copy an explicit manifest and record artifact integrity, without executing code."""
     verify_source(project)
@@ -46,7 +58,7 @@ def import_web_port(project, directory):
         data = handle.read(65_537)
     if len(data) > 65_536:
         raise ValueError("Browser port manifest exceeds 64 KiB")
-    spec = json.loads(data)
+    spec = _decode_manifest(data)
     expected = {"schema", "source_sha256", "format", "entry", "files"}
     if not isinstance(spec, dict) or set(spec) != expected or spec["schema"] != "porttool.web-port/1":
         raise ValueError("Expected a porttool.web-port/1 manifest")
@@ -95,6 +107,60 @@ def import_web_port(project, directory):
     except Exception:
         shutil.rmtree(stage)
         raise
+
+
+def import_web_port_zip(project, archive):
+    """Read only the declared local player files; reject ambiguous or protected packages."""
+    from zipfile import BadZipFile, ZipFile
+    manifest_name = "porttool-web.json"
+    with TemporaryDirectory(prefix="porttool-web-package-") as temporary:
+        root = Path(temporary)
+        try:
+            with ZipFile(archive) as bundle:
+                entries = bundle.infolist()
+                if len(entries) > 256:
+                    raise ValueError("Browser ZIP lists too many entries")
+                manifest_rows = [e for e in entries if e.filename in (manifest_name, "player/" + manifest_name)]
+                if len(manifest_rows) != 1:
+                    raise ValueError("Choose a browser build ZIP with one explicit Port Tool manifest")
+                manifest = manifest_rows[0]
+                if manifest.flag_bits & 1 or not 1 <= manifest.file_size <= 65_536:
+                    raise ValueError("The browser ZIP manifest must be unencrypted and no larger than 64 KiB")
+                content = bundle.read(manifest)
+                spec = _decode_manifest(content)
+                if not isinstance(spec, dict) or not isinstance(spec.get("files"), dict) or not 2 <= len(spec["files"]) <= 128:
+                    raise ValueError("Expected a bounded manifest in the browser ZIP")
+                report = project.report()
+                if spec.get("source_sha256") != report["source"]["sha256"] or spec.get("format") != report["image"]["format"]:
+                    raise ValueError("This browser port does not match the project's local input")
+                prefix = manifest.filename.removesuffix(manifest_name)
+                by_name = {}
+                for entry in entries:
+                    key = entry.filename.lower()
+                    if key in by_name:
+                        raise ValueError("The browser ZIP contains ambiguous entry names")
+                    by_name[key] = entry
+                total = 0
+                for relative in sorted(spec["files"]):
+                    path = _path(relative)
+                    if path.suffix not in SUFFIXES:
+                        raise ValueError("The browser ZIP contains an unsupported declared asset")
+                    entry = by_name.get((prefix + relative).lower())
+                    if not entry or entry.filename != prefix + relative or entry.is_dir() or entry.flag_bits & 1:
+                        raise ValueError(f"Missing or protected browser ZIP asset: {relative}")
+                    if entry.external_attr >> 16 & 0o170000 == 0o120000:
+                        raise ValueError("Browser ZIP assets must not be symbolic links")
+                    total += entry.file_size
+                    if total > 128 * 1024 * 1024:
+                        raise ValueError("Browser ZIP assets exceed a combined 128 MiB")
+                    target = root / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with bundle.open(entry) as source, target.open("xb") as output:
+                        shutil.copyfileobj(source, output, 1024 * 1024)
+                (root / manifest_name).write_bytes(content)
+        except (BadZipFile, RuntimeError) as error:
+            raise ValueError("The browser ZIP could not be read") from error
+        return import_web_port(project, root)
 
 
 def preview_server(project, build_id, port):

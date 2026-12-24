@@ -451,6 +451,16 @@ an analyzed original input without adding a game whitelist or launching an
 emulator. This local workflow does not compile a cartridge, the Site does not
 receive build files, and artifact checks are not gameplay checks.
 
+In the **desktop app**, analyze your own local input or extract its exact
+member from an archive. Open **Build**, choose **Import browser ZIP**, and
+select a trusted build package that contains `porttool-web.json` at its root
+or inside `player/`. Use **Prepare local preview → Open local preview**.
+Each project keeps the same isolated loopback address across launches for
+browser saves. The import never executes the build, and downloaded handoff
+tasks cannot start a preview.
+
+From a terminal, you can also import an unpacked build folder:
+
 1. Run `porttool analyze path/to/original` and keep the project ID,
    `source.sha256`, and `image.format` from the report.
 2. Inside the already built static output directory, create

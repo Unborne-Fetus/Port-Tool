@@ -2,6 +2,7 @@
 from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import json
 import mimetypes
 import re
@@ -17,10 +18,77 @@ from .projects import write_json
 from .formats import extract_member, safe_member
 from datetime import datetime, timezone
 from .exchange import make_outgoing, import_review, reviews, review_file
+from .web_port import import_web_port_zip, preview_server
 
 
 def make_server(workspace, port=0):
     token=secrets.token_urlsafe(32);jobs={};lock=threading.RLock()
+    previews = {}
+    port_file = workspace.root / ".browser-preview-ports.json"
+
+    def launch_preview(project, build_id):
+        if not isinstance(build_id, str):
+            raise ValueError("Select a browser build")
+        project_id = project.report()["id"]
+        with lock:
+            running = previews.get(project_id)
+            if running:
+                if running[0] != build_id:
+                    raise ValueError("An earlier build is previewing for this project. Restart Port Tool before switching builds so the old tab can finish safely.")
+                return {"url": f"http://127.0.0.1:{running[1].server_port}/"}
+            if len(previews) >= 16:
+                raise ValueError("Too many local previews. Restart Port Tool to close existing previews.")
+            ports = json.loads(port_file.read_text(encoding="utf-8")) if port_file.is_file() else {}
+            port = ports.get(project_id)
+            if port is not None and (type(port) is not int or not 1024 <= port <= 65535):
+                raise ValueError("The stored preview port for this project is invalid")
+            if port is None:
+                # Distinct persistent browser origins keep local game saves separate.
+                used = set(ports.values())
+                for candidate in range(8100, 8356):
+                    if candidate in used:
+                        continue
+                    try:
+                        local = preview_server(project, build_id, candidate)
+                    except OSError:
+                        continue
+                    break
+                else:
+                    raise ValueError("No local preview port is available")
+                ports[project_id] = local.server_port
+                try:
+                    write_json(port_file, ports)
+                except Exception:
+                    local.server_close()
+                    raise
+            else:
+                try:
+                    local = preview_server(project, build_id, port)
+                except OSError as error:
+                    raise ValueError(f"Saved preview port {port} is already in use. Close the other local server to keep this project's browser saves.") from error
+            previews[project_id] = (build_id, local)
+            threading.Thread(target=local.serve_forever, daemon=True).start()
+            return {"url": f"http://127.0.0.1:{local.server_port}/"}
+
+    def receive_preview_zip(handler, project):
+        n = int(handler.headers.get("Content-Length", "0"))
+        if not 1 <= n <= 128 * 1024 * 1024:
+            raise ValueError("Select a browser build ZIP no larger than 128 MiB")
+        with TemporaryDirectory(prefix="porttool-incoming-browser-") as temporary:
+            package = Path(temporary) / "incoming.zip"
+            with package.open("xb") as dest:
+                remaining = n
+                while remaining:
+                    chunk = handler.rfile.read(min(remaining, 1024 * 1024))
+                    if not chunk:
+                        raise ValueError("The browser ZIP transfer was incomplete")
+                    dest.write(chunk)
+                    remaining -= len(chunk)
+            with lock:
+                if any(j["state"] == "running" and j["project_id"] == project.report()["id"] for j in jobs.values()):
+                    raise ValueError("Wait for the current project action before importing a browser build")
+                return import_web_port_zip(project, package)
+
     def import_archive_member(project, options, log):
         if not isinstance(options,dict) or set(options)!={"member"} or not isinstance(options["member"],str):
             raise ValueError("Select one exact archive member")
@@ -140,9 +208,15 @@ def make_server(workspace, port=0):
                         return self.send({"project_id":project.report()["id"]},201)
                     except BaseException:
                         dest.unlink(missing_ok=True);raise
+                if len(parts)==4 and parts[1]=="projects" and parts[3]=="web-port":
+                    return self.send(receive_preview_zip(self, workspace.get(parts[2])),201)
                 body=self.read_json()
                 if len(parts)>=3 and parts[1]=="projects":
                     project=workspace.get(parts[2])
+                    if parts[3:]==["web-preview"]:
+                        if not isinstance(body,dict) or set(body)!={"build_id"}:
+                            raise ValueError("Select one recorded browser build")
+                        return self.send(launch_preview(project,body["build_id"]))
                     if parts[3:]==["settings"]:
                         with lock:
                             if any(j["state"]=="running" and j.get("project_id")==parts[2] for j in jobs.values()):raise ValueError("Wait for the active action before changing its settings")
@@ -157,7 +231,16 @@ def make_server(workspace, port=0):
                     if parts[3:]==["review"]:return self.send(import_review(project,body),201)
                 return self.send({"error":"Not found"},404)
             except (OSError,ValueError,KeyError,TypeError) as error:self.send({"error":str(error)},400)
-    server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
+    class DesktopServer(ThreadingHTTPServer):
+        def server_close(self):
+            with lock:
+                local_servers = [item[1] for item in previews.values()]
+                previews.clear()
+            for local in local_servers:
+                local.shutdown()
+                local.server_close()
+            super().server_close()
+    server=DesktopServer(("127.0.0.1",port),Handler)
     server.session_token=token
     return server
 
