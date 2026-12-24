@@ -1,0 +1,138 @@
+"""Attach a separately source-built WebAssembly port to its local input project."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import json
+import re
+import shutil
+import uuid
+
+from .formats import sha256
+from .operations import _record_compiled, verify_source
+
+# Deliberately no executables, archives, ROMs, saves, or commands. These assets
+# are copied for local use only, never into the desktop API or Site handoff.
+SUFFIXES = {'.html', '.css', '.js', '.mjs', '.wasm', '.png', '.webp', '.ico', '.svg', '.bin'}
+FILE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}")
+HASH = re.compile(r"[0-9a-f]{64}")
+RESERVED = {"CON", "AUX", "PRN", "NUL"} | {f"{prefix}{n}" for prefix in ("COM", "LPT") for n in range(1, 10)}
+
+
+def _path(value):
+    if not isinstance(value, str) or not 1 <= len(value) <= 240:
+        raise ValueError("Invalid relative browser asset path")
+    parts = value.split("/")
+    if any(not FILE.fullmatch(part) or part.endswith(".") or part.split(".")[0].upper() in RESERVED for part in parts):
+        raise ValueError("Unsafe relative browser asset path")
+    return Path(*parts)
+
+
+def _regular(root, path):
+    for part in path.parts:
+        root = root / part
+        if root.is_symlink() or getattr(root, "is_junction", lambda: False)():
+            raise ValueError("Browser port references must not traverse links")
+    if not root.is_file():
+        raise ValueError(f"Missing browser port file: {path}")
+    return root
+
+
+def import_web_port(project, directory):
+    """Copy an explicit manifest and record artifact integrity, without executing code."""
+    verify_source(project)
+    report = project.report()
+    directory = Path(directory).resolve(strict=True)
+    manifest = _regular(directory, Path("porttool-web.json"))
+    with manifest.open("rb") as handle:
+        data = handle.read(65_537)
+    if len(data) > 65_536:
+        raise ValueError("Browser port manifest exceeds 64 KiB")
+    spec = json.loads(data)
+    expected = {"schema", "source_sha256", "format", "entry", "files"}
+    if not isinstance(spec, dict) or set(spec) != expected or spec["schema"] != "porttool.web-port/1":
+        raise ValueError("Expected a porttool.web-port/1 manifest")
+    if spec["source_sha256"] != report["source"]["sha256"] or spec["format"] != report["image"]["format"]:
+        raise ValueError("This browser port does not match the project's local input")
+    if spec["entry"] != "index.html" or not isinstance(spec["files"], dict) or not 2 <= len(spec["files"]) <= 128:
+        raise ValueError("Expected index.html and a bounded list of browser artifacts")
+    if spec["entry"] not in spec["files"] or not any(name.endswith(".wasm") for name in spec["files"]):
+        raise ValueError("The asset list must include the entry HTML and WebAssembly")
+    builds = project.root / "builds"
+    builds.mkdir(exist_ok=True)
+    stage = builds / ("web-" + uuid.uuid4().hex[:10])
+    with TemporaryDirectory(prefix="import-web-", dir=builds) as work:
+        output = Path(work) / "output"
+        seen = set()
+        total = 0
+        paths = []
+        for relative, digest in sorted(spec["files"].items()):
+            path = _path(relative)
+            if path.suffix not in SUFFIXES or relative.lower() in seen:
+                raise ValueError("Duplicate or unsupported browser artifact type")
+            seen.add(relative.lower())
+            file = _regular(directory, path)
+            if not isinstance(digest, str) or not HASH.fullmatch(digest):
+                raise ValueError("Every browser asset needs a SHA-256 digest")
+            target = output / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with file.open("rb") as src, target.open("xb") as dest:
+                while chunk := src.read(1024 * 1024):
+                    total += len(chunk)
+                    if total > 128 * 1024 * 1024:
+                        raise ValueError("Browser artifacts exceed a combined 128 MiB")
+                    dest.write(chunk)
+            if not target.stat().st_size or sha256(target) != digest:
+                raise ValueError(f"Browser port asset checksum mismatch: {relative}")
+            if path.suffix == ".wasm":
+                with target.open("rb") as wasm:
+                    if wasm.read(8) != b"\x00asm\x01\x00\x00\x00":
+                        raise ValueError(f"Invalid WebAssembly module header: {relative}")
+            paths.append(path)
+        Path(work).rename(stage)
+    try:
+        return _record_compiled(project, report, stage, "web", [stage / "output" / path for path in paths],
+                                state="imported", backend="external-webassembly-build", entry="index.html",
+                                source_sha256=spec["source_sha256"])
+    except Exception:
+        shutil.rmtree(stage)
+        raise
+
+
+def preview_server(project, build_id, port):
+    """Serve recorded assets on an isolated loopback origin; no workspace routes."""
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import unquote, urlsplit
+    from .operations import verify_build
+
+    verified = verify_build(project, build_id)
+    record = next(item for item in project.report()["builds"] if item["id"] == verified["id"])
+    if record.get("backend") != "external-webassembly-build" or record.get("entry") != "index.html":
+        raise ValueError("Choose a browser build added with import-web-port")
+    root = project.root / "builds" / record["id"] / "output"
+    allowed = {"/" + (project.root / item["path"]).relative_to(root).as_posix() for item in record["artifacts"]}
+
+    class Preview(SimpleHTTPRequestHandler):
+        extensions_map = {**SimpleHTTPRequestHandler.extensions_map,
+                          ".wasm": "application/wasm", ".mjs": "text/javascript"}
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(root), **kwargs)
+
+        def send_head(self):
+            if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+                self.send_error(403)
+                return None
+            route = unquote(urlsplit(self.path).path)
+            if route == "/":
+                route = "/index.html"
+            if route not in allowed:
+                self.send_error(404)
+                return None
+            self.path = route
+            return super().send_head()
+
+        def end_headers(self):
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            super().end_headers()
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Preview)

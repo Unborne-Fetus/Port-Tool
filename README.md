@@ -443,3 +443,40 @@ Use `recompile-homebrew` and `build-homebrew` for these local experimental
 players. The dedicated workflow verifies real Windows windows before browser
 players and publishes metadata only. Game inputs, embedded builds and saves
 stay outside the repository and Site.
+
+### Import and preview an existing source-built browser port
+
+Port Tool can register a **trusted, separately compiled WebAssembly build** for
+an analyzed original input without adding a game whitelist or launching an
+emulator. This local workflow does not compile a cartridge, the Site does not
+receive build files, and artifact checks are not gameplay checks.
+
+1. Run `porttool analyze path/to/original` and keep the project ID,
+   `source.sha256`, and `image.format` from the report.
+2. Inside the already built static output directory, create
+   `porttool-web.json` using the following layout. Replace the example digests
+   with actual lowercase SHA-256 values and list all required local assets.
+   The hash identifies the intended source; it does not establish build provenance.
+3. Run `porttool import-web-port PROJECT_ID path/to/build`, then
+   `porttool verify-build PROJECT_ID`. Unlisted files are not imported.
+4. For a build you trust, run
+   `porttool preview-web-port PROJECT_ID --build-id BUILD_ID --port 8100`.
+   Open the printed loopback URL. Use the same port next time to keep that
+   game's browser saves, and assign a different port to each game.
+
+```json
+{
+  "schema": "porttool.web-port/1",
+  "source_sha256": "<original game file SHA-256>",
+  "format": "gba-rom",
+  "entry": "index.html",
+  "files": {
+    "index.html": "<asset SHA-256>",
+    "game.wasm": "<asset SHA-256>"
+  }
+}
+```
+
+Large DS and DSi-enhanced cartridges can now be identified from plaintext
+header metadata. This does not read executable code or supply a retail DS
+recompiler/runtime. Existing original-DS homebrew recovery remains separate.

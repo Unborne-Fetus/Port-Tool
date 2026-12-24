@@ -40,6 +40,8 @@ def main(argv=None):
         p=commands.add_parser(name);p.add_argument("project_id")
     p=commands.add_parser("handoff");p.add_argument("project_id");p.add_argument("--issue",type=Path);p.add_argument("--output",type=Path)
     p=commands.add_parser("build");p.add_argument("project_id");p.add_argument("--target",choices=["native","web","cpu"],default="native")
+    p=commands.add_parser("import-web-port",help="Attach a separately built, source-linked local browser port");p.add_argument("project_id");p.add_argument("directory",type=Path)
+    p=commands.add_parser("preview-web-port",help="Serve a verified imported browser port on loopback only");p.add_argument("project_id");p.add_argument("--build-id",required=True);p.add_argument("--port",type=int,default=0)
     p=commands.add_parser("verify-build");p.add_argument("project_id");p.add_argument("--build-id")
     p=commands.add_parser("stage-runtime");p.add_argument("project_id");p.add_argument("output",type=Path)
     p=commands.add_parser("configure");p.add_argument("project_id");p.add_argument("file",type=Path)
@@ -232,6 +234,16 @@ def main(argv=None):
                     project.configure(json.loads(args.file.read_text(encoding="utf-8")));result={"configured":True}
                 elif args.command=="report":result=project.report()
                 elif args.command=="verify-build":result=verify_build(project,args.build_id)
+                elif args.command=="import-web-port":
+                    from .web_port import import_web_port
+                    result=import_web_port(project,args.directory)
+                elif args.command=="preview-web-port":
+                    from .web_port import preview_server
+                    with preview_server(project,args.build_id,args.port) as server:
+                        print(f"http://127.0.0.1:{server.server_port}/",flush=True)
+                        try:server.serve_forever()
+                        except KeyboardInterrupt:pass
+                    return 0
                 elif args.command=="stage-runtime":
                     runtime=project.settings().get("runtime",{})
                     if not runtime.get("source_dir"):

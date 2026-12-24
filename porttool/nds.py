@@ -1,4 +1,4 @@
-"""Bounded Nintendo DS homebrew cartridge loader (no firmware or encryption)."""
+"""Bounded DS header inspection; executable loading is for supported homebrew only."""
 import struct
 
 
@@ -45,10 +45,32 @@ def probe_nds(reader, header):
     if len(header) < 0x160:
         if likely: raise ValueError("Truncated DS header")
         return None
-    if not likely and struct.unpack_from('<H',header,0x15e)[0] != crc16(header[:0x15e]):
+    if struct.unpack_from('<H',header,0x15e)[0] != crc16(header[:0x15e]):
+        if likely: raise ValueError('Invalid Nintendo DS header CRC16')
         return None
-    cpus = load_nds(reader.read(0,reader.size))
     from .formats import Image, Segment
+    unit = header[0x12]
+    if reader.size > 32 * 1024 * 1024 or unit != 0:
+        # Only inspect the plaintext header of these inputs. Never load,
+        # disassemble, decrypt, or advertise a runtime for cartridge code.
+        if not 0x200 <= reader.size <= 1024 * 1024 * 1024 or unit not in (0, 2, 3):
+            raise ValueError("Unsupported Nintendo DS cartridge size or hardware unit")
+        spans = []
+        for name, off in (("arm9", 0x20), ("arm7", 0x30)):
+            offset, entry, address, size = struct.unpack_from("<4I", header, off)
+            if (offset < 0x200 or not size or offset + size > reader.size
+                    or not address <= (entry & ~1) < address + size
+                    or address + size > 1 << 32
+                    or any(max(a, offset) < min(b, offset + size) for a, b in spans)):
+                raise ValueError(f"Invalid {name.upper()} cartridge header mapping")
+            spans.append((offset, offset + size))
+        return Image("nds-cartridge", "arm", "nds", "little", None, [],
+                     metadata={"dual_cpu": True, "header_crc16_valid": True,
+                               "header_only": True, "unit_code": unit,
+                               "game_code": header[0x0c:0x10].decode("ascii", "replace"),
+                               "revision": header[0x1e]},
+                     warnings=["Header only. A separate static recompilation backend and runtime are required."])
+    cpus = load_nds(reader.read(0,reader.size))
     return Image('nds-homebrew','arm','nds','little',cpus[0]['entry'],
         [Segment(c['name'].upper(),c['address'],c['offset'],c['size'],c['size'],True,
                  'header load range; code/data boundaries still require static recovery') for c in cpus],
