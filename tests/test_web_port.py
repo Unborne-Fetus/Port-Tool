@@ -71,6 +71,15 @@ class BrowserPort(unittest.TestCase):
                 server.shutdown()
                 worker.join()
 
+    def test_import_preserves_ui_fonts_and_manifest(self):
+        assets = {"face.woff2": b"woff2", "app.webmanifest": b"{}", "LICENSE.txt": b"MIT"}
+        for name, data in assets.items():
+            (self.browser / name).write_bytes(data)
+            self.spec["files"][name] = hashlib.sha256(data).hexdigest()
+        self.write()
+        result = import_web_port(self.project, self.browser)
+        self.assertEqual(len(result["artifacts"]), 5)
+
     def test_wrong_source(self):
         self.spec["source_sha256"] = "a" * 64
         self.write()

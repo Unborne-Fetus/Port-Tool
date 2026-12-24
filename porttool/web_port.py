@@ -11,7 +11,7 @@ from .operations import _record_compiled, verify_source
 
 # Deliberately no executables, archives, ROMs, saves, or commands. These assets
 # are copied for local use only, never into the desktop API or Site handoff.
-SUFFIXES = {'.html', '.css', '.js', '.mjs', '.wasm', '.png', '.webp', '.ico', '.svg', '.bin'}
+SUFFIXES = {'.html', '.css', '.js', '.mjs', '.wasm', '.png', '.webp', '.ico', '.svg', '.bin', '.woff', '.woff2', '.webmanifest', '.txt'}
 FILE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}")
 HASH = re.compile(r"[0-9a-f]{64}")
 RESERVED = {"CON", "AUX", "PRN", "NUL"} | {f"{prefix}{n}" for prefix in ("COM", "LPT") for n in range(1, 10)}
@@ -112,7 +112,9 @@ def preview_server(project, build_id, port):
 
     class Preview(SimpleHTTPRequestHandler):
         extensions_map = {**SimpleHTTPRequestHandler.extensions_map,
-                          ".wasm": "application/wasm", ".mjs": "text/javascript"}
+                          ".wasm": "application/wasm", ".mjs": "text/javascript",
+                          ".webmanifest": "application/manifest+json",
+                          ".woff": "font/woff", ".woff2": "font/woff2"}
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(root), **kwargs)
 
