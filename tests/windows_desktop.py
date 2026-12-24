@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.parse
 import hashlib
+from zipfile import ZipFile, ZIP_DEFLATED
 from playwright.async_api import async_playwright
 from fixtures import dol
 
@@ -81,18 +82,48 @@ async def main():
                 saved=out/'reviewed-proposal.patch';await (await reviewed.value).save_as(saved)
                 assert saved.read_bytes()==content.encode()
                 assert selected.read_bytes()==selected_bytes
+
+                # Verify the frozen Windows UI imports a browser ZIP and opens it on its own
+                # loopback origin without exposing the workspace. The fixture is authored here.
+                browser_zip = out/'browser-fixture.zip'
+                files = {
+                    'index.html': b'<!doctype html><title>Local Browser Port</title><h1>Local Browser Port</h1><script src="game.js"></script>',
+                    'game.js': b'document.body.dataset.ready = "true";',
+                }
+                manifest = {'schema':'porttool.web-port/1', 'format':'dol', 'entry':'index.html',
+                            'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),
+                            'files':{k:hashlib.sha256(v).hexdigest() for k,v in files.items()}}
+                with ZipFile(browser_zip,'w',ZIP_DEFLATED) as bundle:
+                    bundle.writestr('player/porttool-web.json',json.dumps(manifest))
+                    for name, data in files.items():
+                        bundle.writestr('player/'+name,data)
+                await page.locator('[data-tab="build"]').click()
+                await page.locator('#browserBuildFile').set_input_files(browser_zip)
+                prepare = page.get_by_role('button',name='Prepare local preview')
+                await prepare.click(timeout=30_000)
+                open_preview = page.get_by_role('link',name='Open local preview')
+                await open_preview.wait_for(state='visible',timeout=30_000)
+                async with page.expect_popup() as opened:
+                    await open_preview.click()
+                preview = await opened.value
+                await preview.locator('body[data-ready="true"]').wait_for(timeout=30_000)
+                assert await preview.title() == 'Local Browser Port'
+                parsed = urllib.parse.urlsplit(preview.url)
+                assert parsed.hostname == '127.0.0.1' and parsed.port != urllib.parse.urlsplit(url).port
+                assert (await preview.request.get(f'{parsed.scheme}://{parsed.netloc}/api/projects')).status == 404
+                await preview.close()
                 assert not errors,errors
                 await page.screenshot(path=str(out/'desktop.png'),full_page=True)
                 await page.set_viewport_size({'width':390,'height':844})
                 assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Mobile view overflows'
                 await page.screenshot(path=str(out/'desktop-narrow.png'),full_page=True)
-                (out/'result.json').write_text(json.dumps({'packaged_app_launched':True,'bundled_recovery':True,'cpu_library_compiled':True,'artifact_checks_passed':True,'missing_runtime_reproduced':True,'handoff_exported':True,'selected_files_exported':True,'reply_imported':True,'patch_downloaded_review_only':True,'source_unchanged':True,'page_errors':errors},indent=2))
+                (out/'result.json').write_text(json.dumps({'packaged_app_launched':True,'bundled_recovery':True,'cpu_library_compiled':True,'artifact_checks_passed':True,'missing_runtime_reproduced':True,'handoff_exported':True,'selected_files_exported':True,'reply_imported':True,'patch_downloaded_review_only':True,'source_unchanged':True,'isolated_browser_build_preview':True,'page_errors':errors},indent=2))
             except Exception as error:
                 await page.screenshot(path=str(out/'failure.png'),full_page=True)
                 (out/'failure.txt').write_text(str(error).replace(url,'[local session]')+'\nPage errors: '+json.dumps(errors))
                 raise
             await browser.close()
-            print('Packaged desktop app: upload, recovery, CPU build, artifact verification, known failure, and handoff export passed.')
+            print('Packaged desktop app: upload, recovery, CPU build, artifact checks, handoff, and isolated browser preview passed.')
     finally:
         process.terminate()
         try:process.wait(timeout=10)
