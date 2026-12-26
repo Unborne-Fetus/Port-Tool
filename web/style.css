@@ -2,3 +2,7 @@
 
 
 dialog{max-height:90vh;overflow:auto}#exchangeFiles{font-size:.875rem;max-width:100%}#selectedFileSummary{overflow-wrap:anywhere}
+
+#imports {margin:1rem 0; padding:.85rem 1rem; border:1px solid currentColor; border-radius:10px; overflow-wrap:anywhere}
+#imports summary {cursor:pointer; font-weight:600}
+#importList {max-height:12rem; overflow:auto; line-height:1.65; font-size:.9rem}

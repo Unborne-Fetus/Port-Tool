@@ -24,10 +24,43 @@ function renderArchiveMembers(im){
  $('archiveMember').replaceChildren(...members.map(a=>new Option(a.path+' · '+bytes(a.size),a.path)));
 }
 $('archiveMembers').onsubmit=event=>{event.preventDefault();runAction('archive-member',{member:$('archiveMember').value});};
-async function chooseFile(file){
- if(busy)return;busy=true;message('Importing and analyzing the source. Large files can take a moment.');$('chooseInput').disabled=true;
- try{const out=await json('/api/input?filename='+encodeURIComponent(file.name),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});await loadProjects();await selectProject(out.project_id);message('Project ready. Review its evidence and next engineering steps.');}
- catch(e){message(e.message,true);}finally{busy=false;$('chooseInput').disabled=false;$('inputFile').value='';}
+async function chooseFiles(files){
+ if(busy || !files.length)return;
+ busy=true;
+ $('chooseInput').disabled=$('newProject').disabled=true;
+ $('imports').hidden=false;
+ $('imports').open=true;
+ $('importList').replaceChildren();
+ message('');
+ let last, failed=0;
+ try{
+  for(const [index,file] of files.entries()){
+   $('batchStatus').textContent='Importing '+(index+1)+' of '+files.length;
+   const row=document.createElement('li');
+   $('importList').append(row);
+   const label=file.name+' ('+bytes(file.size)+') · ';
+   row.textContent=label+'Copying and analyzing…';
+   try{
+    if(!file.size || file.size>32*1024**3)throw Error('Select a file between 1 byte and 32 GiB');
+    const out=await json('/api/input?filename='+encodeURIComponent(file.name),{
+     method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file
+    });
+    last=out.project_id;
+    const catalog=['switch-nsp','switch-xci'].includes(out.format);
+    row.textContent=label+out.format+(catalog?' · Catalog only · Retail gameplay unsupported':' · Analyzed');
+   }catch(error){
+    failed++;
+    row.textContent=label+'Failed · '+error.message;
+   }
+  }
+  $('batchStatus').textContent=(files.length-failed)+' analyzed · '+failed+' failed';
+  if(last){await loadProjects();await selectProject(last);}
+ }catch(error){message(error.message,true);}
+ finally{
+  busy=false;
+  $('chooseInput').disabled=$('newProject').disabled=false;
+  $('inputFile').value='';
+ }
 }
 async function runAction(kind,parameters={}){
  if(!current)return;
@@ -59,7 +92,7 @@ $('buildResults').onclick=async e=>{
  }catch(e){message(e.message,true);}finally{preview.disabled=false;}
 };
 async function watchJob(id){clearTimeout(pollTimer);try{const jobs=(await json('/api/jobs')).jobs;const job=jobs.find(j=>j.id===id);if(!job)return;$('jobState').textContent=job.kind+' · '+job.state;$('jobLog').textContent=job.log.join('\n');$('jobLog').scrollTop=$('jobLog').scrollHeight;if(job.state==='running')pollTimer=setTimeout(()=>watchJob(id),1000);else{if(job.state==='succeeded'&&job.kind==='archive-member'){await loadProjects();await selectProject(job.result.project_id);showTab('code');message('Archive member extracted and analyzed locally.');return;}await selectProject(current);message(job.state==='succeeded'?(job.kind==='verify-build'?'Build files match their recorded checksums. Gameplay was not checked.':'Action completed. Export the updated report to carry its results back to your chat.'):job.error,job.state!=='succeeded');}}catch(e){message(e.message,true);}}
-$('chooseInput').onclick=()=>$('inputFile').click();$('inputFile').onchange=()=>{if($('inputFile').files[0])chooseFile($('inputFile').files[0]);};$('newProject').onclick=()=>{$('inputFile').click();};$('projectList').onclick=e=>{const b=e.target.closest('[data-project]');if(b)selectProject(b.dataset.project).catch(e=>message(e.message,true));};document.querySelector('.tabs').onclick=e=>{const b=e.target.closest('[data-tab]');if(b)showTab(b.dataset.tab);};document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>runAction(b.dataset.action,b.dataset.target?{target:b.dataset.target}:{}));$('helpButton').onclick=$('handoffButton').onclick=()=>$('handoffDialog').showModal();$('closeDialog').onclick=()=>$('handoffDialog').close();$('dialogCopy').onclick=$('copyContext').onclick=()=>copy(context());$('dialogDownload').onclick=null;$('reportDownload').onclick=()=>download(detail.report,'report.porttool.json');$('taskForm').onsubmit=e=>{e.preventDefault();const kind=$('taskKind').value;runAction(kind,kind==='build'?{target:$('taskTarget').value}:{});};$('settingsForm').onsubmit=async e=>{e.preventDefault();try{await json('/api/projects/'+current+'/settings',{method:'POST',body:{tools:JSON.parse($('toolsSetting').value),runtime:JSON.parse($('runtimeSetting').value),platform:$('platformSetting').value,symbols_file:$('symbolsSetting').value}});message('Local settings saved.');}catch(e){message(e.message,true);}};$('runTaskFile').onclick=()=>$('taskFile').click();$('taskFile').onchange=async()=>{const f=$('taskFile').files[0];if(!f||!current)return;try{if(f.size>1024*1024)throw Error('Task file is too large.');const task=JSON.parse(await f.text());const job=await json('/api/projects/'+current+'/task',{method:'POST',body:task});showTab('build');watchJob(job.id);}catch(e){message(e.message,true);}finally{$('taskFile').value='';}};
+$('chooseInput').onclick=()=>$('inputFile').click();$('inputFile').onchange=()=>{chooseFiles(Array.from($('inputFile').files));};$('newProject').onclick=()=>{$('inputFile').click();};$('projectList').onclick=e=>{const b=e.target.closest('[data-project]');if(b)selectProject(b.dataset.project).catch(e=>message(e.message,true));};document.querySelector('.tabs').onclick=e=>{const b=e.target.closest('[data-tab]');if(b)showTab(b.dataset.tab);};document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>runAction(b.dataset.action,b.dataset.target?{target:b.dataset.target}:{}));$('helpButton').onclick=$('handoffButton').onclick=()=>$('handoffDialog').showModal();$('closeDialog').onclick=()=>$('handoffDialog').close();$('dialogCopy').onclick=$('copyContext').onclick=()=>copy(context());$('dialogDownload').onclick=null;$('reportDownload').onclick=()=>download(detail.report,'report.porttool.json');$('taskForm').onsubmit=e=>{e.preventDefault();const kind=$('taskKind').value;runAction(kind,kind==='build'?{target:$('taskTarget').value}:{});};$('settingsForm').onsubmit=async e=>{e.preventDefault();try{await json('/api/projects/'+current+'/settings',{method:'POST',body:{tools:JSON.parse($('toolsSetting').value),runtime:JSON.parse($('runtimeSetting').value),platform:$('platformSetting').value,symbols_file:$('symbolsSetting').value}});message('Local settings saved.');}catch(e){message(e.message,true);}};$('runTaskFile').onclick=()=>$('taskFile').click();$('taskFile').onchange=async()=>{const f=$('taskFile').files[0];if(!f||!current)return;try{if(f.size>1024*1024)throw Error('Task file is too large.');const task=JSON.parse(await f.text());const job=await json('/api/projects/'+current+'/task',{method:'POST',body:task});showTab('build');watchJob(job.id);}catch(e){message(e.message,true);}finally{$('taskFile').value='';}};
 async function openHandoff(){
  if(!current){message('Analyze a game first, then prepare a handoff for one issue.');return;}
  try{

@@ -102,3 +102,15 @@ Only small metadata receipts are eligible for workflow artifacts. Source games,
 NSPs, XCIs, NCAs, ELFs, generated C, assets, screenshots, keys, browser profiles
 and saves remain in private scratch and are removed after CI. The existing
 Mario 64, PlayChoice-10, console and Site backends remain available.
+
+### Importing a collection locally
+
+In the desktop workbench, choose multiple unpacked NSP or XCI files together.
+The queue copies one file at a time, reports each result and continues after
+a failed file. Each copy can be up to 32 GiB. Allow space for all copies plus
+64 MiB of headroom. The space check runs before each copy. Reimporting files
+can consume additional space. To avoid copying, use the CLI in place.
+
+The catalog checks directory bounds and counts members. A full source hash
+still reads every byte. A catalog entry does not verify a playable game.
+Keep base games, updates and DLC separate. The workbench cannot merge them.

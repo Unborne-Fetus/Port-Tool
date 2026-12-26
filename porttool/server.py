@@ -7,6 +7,7 @@ import json
 import mimetypes
 import re
 import secrets
+import shutil
 import threading
 import uuid
 import webbrowser
@@ -19,6 +20,14 @@ from .formats import extract_member, safe_member
 from datetime import datetime, timezone
 from .exchange import make_outgoing, import_review, reviews, review_file
 from .web_port import import_web_port_zip, preview_server
+
+
+def check_import_size(root, size):
+    if not 1 <= size <= 32 * 1024**3:
+        raise ValueError("Select a file between 1 byte and 32 GiB")
+    if size + 64 * 1024**2 > shutil.disk_usage(root).free:
+        raise ValueError("Insufficient workspace space for this copy plus 64 MiB. "
+                         "Free space or use the CLI to analyze in place.")
 
 
 def make_server(workspace, port=0):
@@ -194,7 +203,7 @@ def make_server(workspace, port=0):
                 if url.path=="/api/input":
                     query=parse_qs(url.query);name=Path(query.get("filename",["input.bin"])[0]).name
                     n=int(self.headers.get("Content-Length","0"))
-                    if n<1 or n>16*1024**3:raise ValueError("Select a file between 1 byte and 16 GiB")
+                    check_import_size(workspace.root, n)
                     inbox=workspace.root/".inputs"/uuid.uuid4().hex;inbox.mkdir(parents=True)
                     dest=inbox/name
                     try:
@@ -205,9 +214,12 @@ def make_server(workspace, port=0):
                                 if not chunk:raise ValueError("Upload ended before the file was complete")
                                 output.write(chunk);remaining-=len(chunk)
                         project=workspace.create(dest,query.get("name",[None])[0])
-                        return self.send({"project_id":project.report()["id"]},201)
                     except BaseException:
-                        dest.unlink(missing_ok=True);raise
+                        shutil.rmtree(inbox, ignore_errors=True)
+                        raise
+                    # Once committed, a disconnected client must not lose the project input.
+                    report=project.report()
+                    return self.send({"project_id":report["id"], "format":report["image"]["format"]},201)
                 if len(parts)==4 and parts[1]=="projects" and parts[3]=="web-port":
                     return self.send(receive_preview_zip(self, workspace.get(parts[2])),201)
                 body=self.read_json()
